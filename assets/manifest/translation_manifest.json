@@ -1,49 +1,49 @@
 {
   "schemaVersion": 1,
-  "translationVersion": "nte-auto-20261202-041354-4d174adc6bdc",
-  "publishedAt": "2026-12-02T04:13:54Z",
+  "translationVersion": "nte-auto-20261216-045333-783a220b7de9",
+  "publishedAt": "2026-12-16T04:53:33Z",
   "gameBuildId": null,
-  "sourceHash": "4d174adc6bdc3d0bff8168657361cef152e9f6350067d18447d7d41ce1fa12dc",
+  "sourceHash": "783a220b7de9ab86589598579caf382b50304e63675902edadb465e85b51457b",
   "localization": {
     "sourceCulture": "en",
     "installationCulture": "es",
     "targetLanguage": "pt-BR",
     "hostCompatible": true,
-    "hostLocresSha256": "f211d3448ab0b27824492f7dd484fb9c35eeca0a133852e94bf6efd1bc84143a"
+    "hostLocresSha256": "7a0d42f36ae95bb01126dabc9145ed0185aa8d216ac99c59612876f57e83c98f"
   },
   "files": [
     {
       "name": "UniversalSigBypasser.asi",
       "relativeDestination": "Client/WindowsNoEditor/HT/Binaries/Win64/UniversalSigBypasser.asi",
-      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261202-041354-4d174adc6bdc/UniversalSigBypasser.asi",
+      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261216-045333-783a220b7de9/UniversalSigBypasser.asi",
       "size": 42496,
       "sha256": "1374ac9e894e45e802f983958599b7c396b11d2cf8fac9b4556bac73d453798b"
     },
     {
       "name": "version.dll",
       "relativeDestination": "Client/WindowsNoEditor/HT/Binaries/Win64/version.dll",
-      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261202-041354-4d174adc6bdc/version.dll",
+      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261216-045333-783a220b7de9/version.dll",
       "size": 3615648,
       "sha256": "22fda9c71eaae02460f311bf3441638340ab591586d78f1de213c4819dcb883c"
     },
     {
       "name": "pakchunk999-Windows_999_P.pak",
       "relativeDestination": "Client/WindowsNoEditor/HT/Content/Paks/pakchunk999-Windows_999_P.pak",
-      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261202-041354-4d174adc6bdc/pakchunk999-Windows_999_P.pak",
-      "size": 22620516,
-      "sha256": "41afa80384a02bc9256164dba0bd2778ac9cdc21cc4f4f255bfbdfe63a1b104c"
+      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261216-045333-783a220b7de9/pakchunk999-Windows_999_P.pak",
+      "size": 22621178,
+      "sha256": "ae9fc3eb87f76b5daaeef1daf68617d8e81605549345131bf1c4321cc4c8d960"
     },
     {
       "name": "pakchunk999-Windows_999_P.utoc",
       "relativeDestination": "Client/WindowsNoEditor/HT/Content/Paks/pakchunk999-Windows_999_P.utoc",
-      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261202-041354-4d174adc6bdc/pakchunk999-Windows_999_P.utoc",
+      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261216-045333-783a220b7de9/pakchunk999-Windows_999_P.utoc",
       "size": 202,
       "sha256": "b4953c4803f3649762951a9fd6e687fa2cff6e9974b18852532afa1af1facbe6"
     },
     {
       "name": "pakchunk999-Windows_999_P.ucas",
       "relativeDestination": "Client/WindowsNoEditor/HT/Content/Paks/pakchunk999-Windows_999_P.ucas",
-      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261202-041354-4d174adc6bdc/pakchunk999-Windows_999_P.ucas",
+      "url": "https://github.com/MauricioIkeda/nte-ptbr-releases/releases/download/nte-auto-20261216-045333-783a220b7de9/pakchunk999-Windows_999_P.ucas",
       "size": 64,
       "sha256": "df57115aad16e8091095a332298086a62acfd2f5bc1e82fdd59e8cdcb667ee4c"
     }
