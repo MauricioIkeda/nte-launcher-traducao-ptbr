@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "version": "1.4.13",
-  "publishedAt": "2026-10-17T06:30:11Z",
+  "version": "1.4.14",
+  "publishedAt": "2026-12-23T01:38:43Z",
   "installer": {
-    "url": "https://github.com/MauricioIkeda/nte-launcher-traducao-ptbr/releases/download/v1.4.13/NTE-Launcher-Traducao-PTBR-Setup.exe",
-    "size": 19608741,
-    "sha256": "c604f9735680b3a36594836b51c7bc97e4aed4deaf4c1bf62ae402765322b52f"
+    "url": "https://github.com/MauricioIkeda/nte-launcher-traducao-ptbr/releases/download/v1.4.14/NTE-Launcher-Traducao-PTBR-Setup.exe",
+    "size": 19608158,
+    "sha256": "bdcd83f5f7965f228154b0ac8246ca22d2bd107af1cf3b78cd1a358f1a6e0412"
   },
-  "releaseNotes": "Corrige a identificação de instalações da Epic atual. Novas versões do launcher atualizam automaticamente ao abrir, pelo fluxo obrigatório com verificação de tamanho e SHA-256.",
+  "releaseNotes": "Atualização do launcher 1.4.14.",
   "mandatory": true
 }
