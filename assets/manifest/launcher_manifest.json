@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "version": "1.4.14",
-  "publishedAt": "2026-12-23T01:38:43Z",
+  "version": "1.4.15",
+  "publishedAt": "2026-12-23T04:10:16Z",
   "installer": {
-    "url": "https://github.com/MauricioIkeda/nte-launcher-traducao-ptbr/releases/download/v1.4.14/NTE-Launcher-Traducao-PTBR-Setup.exe",
-    "size": 19608158,
-    "sha256": "bdcd83f5f7965f228154b0ac8246ca22d2bd107af1cf3b78cd1a358f1a6e0412"
+    "url": "https://github.com/MauricioIkeda/nte-launcher-traducao-ptbr/releases/download/v1.4.15/NTE-Launcher-Traducao-PTBR-Setup.exe",
+    "size": 19612371,
+    "sha256": "8e7ea16a5142940b62dd7f5034f6fc990c52be9a65e6965b55b581357d757611"
   },
-  "releaseNotes": "Atualização do launcher 1.4.14.",
+  "releaseNotes": "Atualização do launcher 1.4.15.",
   "mandatory": true
 }
