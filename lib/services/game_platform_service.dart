@@ -74,8 +74,10 @@ class GamePlatformService {
   final OfficialLauncherOpener _officialLauncherOpener;
 
   Future<GamePlatformInfo> detect(String gameDirectory) async {
+    final epicV2Diagnostics = <String, Object?>{};
     final epic =
-        await _detectEpicV2(gameDirectory) ?? await _detectEpic(gameDirectory);
+        await _detectEpicV2(gameDirectory, diagnostics: epicV2Diagnostics) ??
+        await _detectEpic(gameDirectory);
     if (epic != null) {
       return epic;
     }
@@ -98,6 +100,7 @@ class GamePlatformService {
         'launcherPath': launcher?.path,
         'epicManifestDirectory': _epicManifestDirectory.path,
         'epicInstallationsFile': _epicInstallationsFile.path,
+        'epicV2Diagnostics': epicV2Diagnostics,
         'steamRootsOverride': _steamRootsOverride
             ?.map((directory) => directory.path)
             .toList(growable: false),
@@ -142,8 +145,12 @@ class GamePlatformService {
     }
   }
 
-  Future<GamePlatformInfo?> _detectEpicV2(String gameDirectory) async {
+  Future<GamePlatformInfo?> _detectEpicV2(
+    String gameDirectory, {
+    Map<String, Object?>? diagnostics,
+  }) async {
     if (!await _epicInstallationsFile.exists()) {
+      diagnostics?['status'] = 'missing';
       return null;
     }
     try {
@@ -151,12 +158,34 @@ class GamePlatformService {
           .where((line) => line.trim().isNotEmpty)
           .toList(growable: false);
       if (lines.isEmpty) {
+        diagnostics?['status'] = 'empty';
         return null;
       }
       final header = jsonDecode(lines.first);
+      final headerEntries = header is Map<String, dynamic>
+          ? header['entries']
+          : null;
+      final recordCount = lines.length - 1;
       if (header is! Map<String, dynamic> ||
           header['version'] != 1 ||
-          header['entries'] != lines.length - 1) {
+          headerEntries is! int ||
+          headerEntries < 0) {
+        diagnostics?['status'] = 'invalid_header';
+        diagnostics?['headerVersion'] = header is Map<String, dynamic>
+            ? header['version']
+            : null;
+        diagnostics?['headerEntries'] = headerEntries;
+        diagnostics?['recordCount'] = recordCount;
+        return null;
+      }
+      // Epic Games Launcher v2 appends new journal events (updates,
+      // uninstalls/tombstones) without rewriting header.entries until the next
+      // compaction, so recordCount can exceed headerEntries. Fewer records than
+      // declared still indicates a truncated file.
+      if (recordCount < headerEntries) {
+        diagnostics?['status'] = 'truncated_journal';
+        diagnostics?['headerEntries'] = headerEntries;
+        diagnostics?['recordCount'] = recordCount;
         return null;
       }
 
@@ -167,15 +196,20 @@ class GamePlatformService {
       for (final line in lines.skip(1)) {
         final record = jsonDecode(line);
         if (record is! Map<String, dynamic>) {
+          diagnostics?['status'] = 'invalid_record';
           return null;
         }
         final id = _stringValue(record, 'installationId');
         if (id.isEmpty) {
+          diagnostics?['status'] = 'missing_installation_id';
           return null;
         }
         latest[id] = record;
       }
       for (final record in latest.values) {
+        if (record['deleted'] == true) {
+          continue;
+        }
         final directory = _stringValue(record, 'dir');
         if (!_sameDirectory(directory, gameDirectory) ||
             record['platform'] != 'Windows') {
@@ -203,10 +237,16 @@ class GamePlatformService {
           },
         );
       }
+      diagnostics?['status'] = 'no_matching_installation';
+      diagnostics?['headerEntries'] = headerEntries;
+      diagnostics?['recordCount'] = recordCount;
+      diagnostics?['uniqueInstallations'] = latest.length;
     } on FormatException {
       // A torn write or unsupported document cannot prove a platform.
+      diagnostics?['status'] = 'format_error';
       return null;
     } on FileSystemException {
+      diagnostics?['status'] = 'io_error';
       return null;
     }
     return null;

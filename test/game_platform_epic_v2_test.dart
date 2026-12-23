@@ -34,13 +34,16 @@ void main() {
     'version': '1.2.3',
   };
 
-  Future<void> write(List<Map<String, dynamic>> records, {int version = 1}) =>
-      journal.writeAsString(
-        [
-          jsonEncode({'version': version, 'entries': records.length}),
-          ...records.map(jsonEncode),
-        ].join('\n'),
-      );
+  Future<void> write(
+    List<Map<String, dynamic>> records, {
+    int version = 1,
+    int? entries,
+  }) => journal.writeAsString(
+    [
+      jsonEncode({'version': version, 'entries': entries ?? records.length}),
+      ...records.map(jsonEncode),
+    ].join('\n'),
+  );
 
   test(
     'detects v2 without ProgramData and builds the three-part URI',
@@ -141,6 +144,46 @@ void main() {
       expect((await service.detect(game.path)).platform, GamePlatform.official);
       await journal.writeAsString('[]\n');
       expect((await service.detect(game.path)).platform, GamePlatform.official);
+    },
+  );
+
+  test(
+    'detects v2 when journal has appended events beyond header entries',
+    () async {
+      await write([
+        record(),
+        record(id: 'other', dir: p.join(sandbox.path, 'other')),
+        {'installationId': 'other', 'deleted': true},
+      ], entries: 1);
+      final result = await service.detect(game.path);
+      expect(result.platform, GamePlatform.epicGames);
+      expect(result.evidence['method'], 'epic_v2_installations_journal');
+    },
+  );
+
+  test('ignores deleted installation tombstones', () async {
+    await write([
+      record(),
+      {'installationId': 'install-1', 'deleted': true, 'dir': game.path},
+    ], entries: 1);
+    final result = await service.detect(game.path);
+    expect(result.platform, GamePlatform.official);
+    expect(
+      (result.evidence['epicV2Diagnostics'] as Map)['status'],
+      'no_matching_installation',
+    );
+  });
+
+  test(
+    'rejects truncated journal with fewer records than header entries',
+    () async {
+      await write([record()], entries: 3);
+      final result = await service.detect(game.path);
+      expect(result.platform, GamePlatform.official);
+      expect(
+        (result.evidence['epicV2Diagnostics'] as Map)['status'],
+        'truncated_journal',
+      );
     },
   );
 
