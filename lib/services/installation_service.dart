@@ -39,6 +39,7 @@ class InstallationService {
     'Win64',
     'HTGame.exe',
   ];
+  static const _hdDirectoryName = 'hd';
 
   final AppPaths paths;
   final LauncherLog log;
@@ -54,6 +55,73 @@ class InstallationService {
   Future<bool> isValidGameDirectory(String path) async =>
       await resolveGameDirectory(path) != null;
 
+  /// Returns the directories where `NTEGlobal` / `NTEGlobalLauncher.exe` and
+  /// store manifests may live for [gameDirectory].
+  ///
+  /// For HD installations (`<root>/hd/Client/...`), the game client sits inside
+  /// `hd/` while `NTEGlobalLauncher.exe`, `NTEGlobal/`, and Steam/Epic store
+  /// manifests remain in `<root>`.
+  static List<String> launcherSearchRoots(String gameDirectory) {
+    final normalized = p.normalize(p.absolute(gameDirectory));
+    final compactName = p
+        .basename(normalized)
+        .replaceAll(RegExp(r'[\s_-]+'), '')
+        .toLowerCase();
+    if (compactName == _hdDirectoryName) {
+      final parent = p.dirname(normalized);
+      if (parent != normalized) {
+        return [normalized, parent];
+      }
+    }
+    return [normalized];
+  }
+
+  static Future<String?> _readConfiguredClientCategory(String root) async {
+    for (final directory in _launcherDirectories) {
+      final configFile = File(
+        p.joinAll([
+          root,
+          if (directory.isNotEmpty) directory,
+          'UserData',
+          'Config',
+          'Config.ini',
+        ]),
+      );
+      if (!await configFile.exists()) {
+        continue;
+      }
+      try {
+        final lines = await configFile.readAsLines();
+        var inMulClient = false;
+        for (final rawLine in lines) {
+          final line = rawLine.trim();
+          if (line.startsWith('[') && line.endsWith(']')) {
+            inMulClient =
+                line.substring(1, line.length - 1).trim().toLowerCase() ==
+                'mulclient';
+            continue;
+          }
+          if (!inMulClient) {
+            continue;
+          }
+          final separator = line.indexOf('=');
+          if (separator <= 0) {
+            continue;
+          }
+          final key = line.substring(0, separator).trim().toLowerCase();
+          if (key == 'category') {
+            return line.substring(separator + 1).trim().toLowerCase();
+          }
+        }
+      } on FileSystemException {
+        continue;
+      } on FormatException {
+        continue;
+      }
+    }
+    return null;
+  }
+
   Future<GameDirectoryResolution?> resolveGameDirectory(String path) async {
     final selected = path.trim();
     if (selected.isEmpty) {
@@ -61,13 +129,30 @@ class InstallationService {
     }
 
     final selectedDirectory = p.normalize(p.absolute(selected));
-    final candidates = <String>[selectedDirectory];
     final compactName = p
         .basename(selectedDirectory)
         .replaceAll(RegExp(r'[\s_-]+'), '')
         .toLowerCase();
-    if (compactName == 'nteglobal') {
-      candidates.add(p.dirname(selectedDirectory));
+
+    final candidates = <String>[];
+    if (compactName == _hdDirectoryName) {
+      candidates.add(selectedDirectory);
+    } else {
+      final roots = <String>[selectedDirectory];
+      if (compactName == 'nteglobal') {
+        roots.add(p.dirname(selectedDirectory));
+      }
+      for (final root in roots.toSet()) {
+        final category = await _readConfiguredClientCategory(root);
+        final hdCandidate = p.join(root, _hdDirectoryName);
+        if (category == _hdDirectoryName) {
+          candidates.add(hdCandidate);
+          candidates.add(root);
+        } else {
+          candidates.add(root);
+          candidates.add(hdCandidate);
+        }
+      }
     }
 
     for (final candidate in candidates.toSet()) {
@@ -90,20 +175,18 @@ class InstallationService {
   }
 
   static Future<File?> findGameLauncher(String gameDirectory) async {
-    for (final directory in _launcherDirectories) {
-      for (final executable in const [
-        gameExecutable,
-        alternateGameExecutable,
-      ]) {
-        final candidate = File(
-          p.joinAll([
-            gameDirectory,
-            if (directory.isNotEmpty) directory,
-            executable,
-          ]),
-        );
-        if (await candidate.exists()) {
-          return candidate;
+    for (final root in launcherSearchRoots(gameDirectory)) {
+      for (final directory in _launcherDirectories) {
+        for (final executable in const [
+          gameExecutable,
+          alternateGameExecutable,
+        ]) {
+          final candidate = File(
+            p.joinAll([root, if (directory.isNotEmpty) directory, executable]),
+          );
+          if (await candidate.exists()) {
+            return candidate;
+          }
         }
       }
     }

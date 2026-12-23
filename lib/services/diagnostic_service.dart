@@ -301,8 +301,12 @@ class DiagnosticService {
       normalizedDirectory,
     );
     final internalLaunchers = <File>[
-      File(p.join(normalizedDirectory, 'NTEGlobal', 'NTEGlobalGame.exe')),
-      File(p.join(normalizedDirectory, 'NTE Global', 'NTEGlobalGame.exe')),
+      for (final root in InstallationService.launcherSearchRoots(
+        normalizedDirectory,
+      )) ...[
+        File(p.join(root, 'NTEGlobal', 'NTEGlobalGame.exe')),
+        File(p.join(root, 'NTE Global', 'NTEGlobalGame.exe')),
+      ],
       if (launcher != null)
         File(p.join(launcher.parent.path, 'NTEGlobalGame.exe')),
     ];
@@ -408,9 +412,13 @@ class DiagnosticService {
 
   Future<Map<String, Object?>> _gameBuildEvidence(String gameDirectory) async {
     final logRoots = <Directory>[
-      Directory(p.join(gameDirectory, 'NTEGlobal', 'UserData', 'Log')),
-      Directory(p.join(gameDirectory, 'NTE Global', 'UserData', 'Log')),
-      Directory(p.join(gameDirectory, 'UserData', 'Log')),
+      for (final root in InstallationService.launcherSearchRoots(
+        gameDirectory,
+      )) ...[
+        Directory(p.join(root, 'NTEGlobal', 'UserData', 'Log')),
+        Directory(p.join(root, 'NTE Global', 'UserData', 'Log')),
+        Directory(p.join(root, 'UserData', 'Log')),
+      ],
     ];
     final seen = <String>{};
     final launcherCandidates = <File>[];

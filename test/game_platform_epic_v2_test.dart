@@ -187,6 +187,17 @@ void main() {
     },
   );
 
+  test(
+    'detects Epic Games v2 when resolved gameDirectory is the hd subfolder',
+    () async {
+      final hd = await Directory(p.join(game.path, 'hd')).create();
+      await write([record()]);
+      final result = await service.detect(hd.path);
+      expect(result.platform, GamePlatform.epicGames);
+      expect(result.evidence['method'], 'epic_v2_installations_journal');
+    },
+  );
+
   test('legacy item detection remains available when v2 is absent', () async {
     final legacy = await Directory(p.join(sandbox.path, 'legacy')).create();
     await File(p.join(legacy.path, 'game.item')).writeAsString(

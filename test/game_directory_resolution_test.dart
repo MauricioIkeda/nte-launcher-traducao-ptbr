@@ -73,6 +73,73 @@ void main() {
 
     expect(await service.resolveGameDirectory(launcherOnly.path), isNull);
   });
+
+  test(
+    'accepts an HD client selected directly when NTEGlobal lives in the parent root',
+    () async {
+      final root = Directory(p.join(sandbox.path, 'Neverness To Everness'));
+      final hd = await _createClientRoot(root, 'hd');
+      final launcher = File(
+        p.join(root.path, 'NTEGlobal', 'NTEGlobalLauncher.exe'),
+      );
+      await launcher.parent.create(recursive: true);
+      await launcher.writeAsBytes(const [77, 90]);
+
+      final result = await service.resolveGameDirectory(hd.path);
+
+      expect(result, isNotNull);
+      expect(result!.gameDirectory, p.normalize(p.absolute(hd.path)));
+      expect(result.launcherExecutable, launcher.path);
+      expect(result.wasAdjusted, isFalse);
+    },
+  );
+
+  test(
+    'resolves the game root to the HD client when only hd/Client exists',
+    () async {
+      final root = Directory(p.join(sandbox.path, 'Neverness To Everness'));
+      final hd = await _createClientRoot(root, 'hd');
+      final launcher = File(
+        p.join(root.path, 'NTEGlobal', 'NTEGlobalLauncher.exe'),
+      );
+      await launcher.parent.create(recursive: true);
+      await launcher.writeAsBytes(const [77, 90]);
+
+      final result = await service.resolveGameDirectory(root.path);
+
+      expect(result, isNotNull);
+      expect(result!.gameDirectory, p.normalize(p.absolute(hd.path)));
+      expect(result.launcherExecutable, launcher.path);
+      expect(result.wasAdjusted, isTrue);
+    },
+  );
+
+  test(
+    'uses MulClient Category in Config.ini when both UHD and HD clients exist',
+    () async {
+      final root = await _createClientRoot(sandbox, 'Neverness To Everness');
+      final hd = await _createClientRoot(root, 'hd');
+      final launcher = File(
+        p.join(root.path, 'NTEGlobal', 'NTEGlobalLauncher.exe'),
+      );
+      await launcher.parent.create(recursive: true);
+      await launcher.writeAsBytes(const [77, 90]);
+      final config = File(
+        p.join(root.path, 'NTEGlobal', 'UserData', 'Config', 'Config.ini'),
+      );
+      await config.parent.create(recursive: true);
+      await config.writeAsString('[MulClient]\nCategory=hd\n');
+
+      final hdResult = await service.resolveGameDirectory(root.path);
+      expect(hdResult, isNotNull);
+      expect(hdResult!.gameDirectory, p.normalize(p.absolute(hd.path)));
+
+      await config.writeAsString('[MulClient]\nCategory=fhd\n');
+      final uhdResult = await service.resolveGameDirectory(root.path);
+      expect(uhdResult, isNotNull);
+      expect(uhdResult!.gameDirectory, p.normalize(p.absolute(root.path)));
+    },
+  );
 }
 
 Future<Directory> _createClientRoot(Directory sandbox, String name) async {

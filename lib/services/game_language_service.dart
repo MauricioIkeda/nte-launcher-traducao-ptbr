@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../models/install_receipt.dart';
+import 'installation_service.dart';
 
 class LanguageSwitchResult {
   const LanguageSwitchResult({
@@ -912,9 +913,11 @@ class GameLanguageService {
       return null;
     }
     final configCandidates = [
-      p.join(game, 'NTEGlobal', 'UserData', 'Config', 'Config.ini'),
-      p.join(game, 'NTE Global', 'UserData', 'Config', 'Config.ini'),
-      p.join(game, 'UserData', 'Config', 'Config.ini'),
+      for (final root in InstallationService.launcherSearchRoots(game)) ...[
+        p.join(root, 'NTEGlobal', 'UserData', 'Config', 'Config.ini'),
+        p.join(root, 'NTE Global', 'UserData', 'Config', 'Config.ini'),
+        p.join(root, 'UserData', 'Config', 'Config.ini'),
+      ],
     ];
     final dataPathPattern = RegExp(
       r'^\s*dataPath\s*=\s*(.*?)\s*$',

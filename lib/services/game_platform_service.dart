@@ -211,7 +211,7 @@ class GamePlatformService {
           continue;
         }
         final directory = _stringValue(record, 'dir');
-        if (!_sameDirectory(directory, gameDirectory) ||
+        if (!_matchesGameDirectory(directory, gameDirectory) ||
             record['platform'] != 'Windows') {
           continue;
         }
@@ -296,7 +296,7 @@ class GamePlatformService {
           continue;
         }
         final installLocation = _stringValue(json, 'InstallLocation');
-        if (!_sameDirectory(installLocation, gameDirectory)) {
+        if (!_matchesGameDirectory(installLocation, gameDirectory)) {
           continue;
         }
 
@@ -347,7 +347,7 @@ class GamePlatformService {
             continue;
           }
           final installLocation = p.join(steamApps.path, 'common', installDir);
-          if (_sameDirectory(installLocation, gameDirectory)) {
+          if (_matchesGameDirectory(installLocation, gameDirectory)) {
             return GamePlatformInfo(
               platform: GamePlatform.steam,
               label: 'STEAM',
@@ -498,8 +498,12 @@ class GamePlatformService {
     String gameDirectory,
   ) async {
     final candidates = <File>[
-      File(p.join(gameDirectory, 'NTEGlobal', 'NTEGlobalGame.exe')),
-      File(p.join(gameDirectory, 'NTE Global', 'NTEGlobalGame.exe')),
+      for (final root in InstallationService.launcherSearchRoots(
+        gameDirectory,
+      )) ...[
+        File(p.join(root, 'NTEGlobal', 'NTEGlobalGame.exe')),
+        File(p.join(root, 'NTE Global', 'NTEGlobalGame.exe')),
+      ],
       File(p.join(p.dirname(selectedLauncher), 'NTEGlobalGame.exe')),
     ];
     for (final candidate in candidates) {
@@ -508,6 +512,15 @@ class GamePlatformService {
       }
     }
     return null;
+  }
+
+  static bool _matchesGameDirectory(String candidate, String gameDirectory) {
+    for (final root in InstallationService.launcherSearchRoots(gameDirectory)) {
+      if (_sameDirectory(candidate, root)) {
+        return true;
+      }
+    }
+    return false;
   }
 }
 
