@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "version": "1.4.15",
-  "publishedAt": "2026-12-23T04:10:16Z",
+  "version": "1.4.16",
+  "publishedAt": "2026-12-26T17:36:24Z",
   "installer": {
-    "url": "https://github.com/MauricioIkeda/nte-launcher-traducao-ptbr/releases/download/v1.4.15/NTE-Launcher-Traducao-PTBR-Setup.exe",
-    "size": 19612371,
-    "sha256": "8e7ea16a5142940b62dd7f5034f6fc990c52be9a65e6965b55b581357d757611"
+    "url": "https://github.com/MauricioIkeda/nte-launcher-traducao-ptbr/releases/download/v1.4.16/NTE-Launcher-Traducao-PTBR-Setup.exe",
+    "size": 19623164,
+    "sha256": "a3de44d487ac842ba45f549c584dbafebdbca47b59459c7688ebeaa52069fdd3"
   },
-  "releaseNotes": "Atualização do launcher 1.4.15.",
+  "releaseNotes": "Diagnóstico mais completo para o cliente HD, suporte ao perfil Saved_GlobalHd, automação do launcher oficial mais confiável, telemetria de integridade do version.dll e orientação clara ao selecionar pasta inválida (Issue #62).",
   "mandatory": true
 }
