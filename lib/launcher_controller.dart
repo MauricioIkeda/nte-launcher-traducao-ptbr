@@ -93,6 +93,9 @@ class LauncherController extends ChangeNotifier {
   String? errorMessage;
   String? rejectedGameDirectory;
   String? gameDirectorySelectionError;
+  GameDirectoryRejection? gameDirectorySelectionRejection;
+  final List<Map<String, Object?>> _recentDirectorySelectionRejections =
+      <Map<String, Object?>>[];
   bool validatingGameDirectory = false;
   PreInstallationReport? preInstallationReport;
   String currentFile = '';
@@ -167,6 +170,7 @@ class LauncherController extends ChangeNotifier {
       verification.receiptVersion != null;
 
   Future<void> initialize() async {
+    await diagnostics.syncOfficialLaunchAutomationHistory();
     await diagnostics.record(
       'launcher_initialize_started',
       details: {'autoInstall': autoInstall},
@@ -363,11 +367,12 @@ class LauncherController extends ChangeNotifier {
     validatingGameDirectory = true;
     rejectedGameDirectory = candidate;
     gameDirectorySelectionError = null;
+    gameDirectorySelectionRejection = null;
     _notify();
 
-    GameDirectoryResolution? resolution;
+    GameDirectoryValidationResult inspection;
     try {
-      resolution = await installer.resolveGameDirectory(candidate);
+      inspection = await installer.inspectGameDirectory(candidate);
     } catch (error, stackTrace) {
       if (_isCurrent(operation)) {
         validatingGameDirectory = false;
@@ -386,14 +391,36 @@ class LauncherController extends ChangeNotifier {
       return;
     }
 
+    final resolution = inspection.resolution;
     if (resolution == null) {
+      final rejection = inspection.rejection;
       validatingGameDirectory = false;
+      gameDirectorySelectionRejection = rejection;
       gameDirectorySelectionError =
+          rejection?.userMessage ??
           'Não foi possível localizar uma instalação completa do NTE. '
-          'Selecione a pasta principal do jogo ou a pasta NTEGlobal.';
+              'Selecione a pasta principal do jogo ou a pasta NTEGlobal.';
+      if (rejection != null) {
+        _recentDirectorySelectionRejections.add({
+          'at': DateTime.now().toUtc().toIso8601String(),
+          ...rejection.toDiagnosticJson(),
+        });
+        if (_recentDirectorySelectionRejections.length > 5) {
+          _recentDirectorySelectionRejections.removeAt(0);
+        }
+      }
       await diagnostics.record(
         'game_directory_selection_rejected',
-        details: {'selected': candidate, 'reason': gameDirectorySelectionError},
+        details: {
+          'selected': candidate,
+          'reason': gameDirectorySelectionError,
+          if (rejection != null) 'code': rejection.code.code,
+          if (rejection != null) 'missingMarkers': rejection.missingMarkers,
+          if (rejection != null)
+            'candidates': [
+              for (final item in rejection.candidates) item.toDiagnosticJson(),
+            ],
+        },
       );
       _notify();
       return;
@@ -402,6 +429,7 @@ class LauncherController extends ChangeNotifier {
     validatingGameDirectory = false;
     rejectedGameDirectory = null;
     gameDirectorySelectionError = null;
+    gameDirectorySelectionRejection = null;
     verification = const TranslationVerificationResult.checking();
     preInstallationReport = null;
     gamePlatform = null;
@@ -498,6 +526,37 @@ class LauncherController extends ChangeNotifier {
     } else if (result.isVerified && result.detectedVersion != null) {
       persistedInstalledVersion = result.detectedVersion;
       await settings.setInstalledVersion(result.detectedVersion!);
+    }
+    final versionDllMissing = result.missingFiles.any(
+      (relative) =>
+          relative
+              .replaceAll('\\', '/')
+              .toLowerCase()
+              .endsWith('/version.dll') ||
+          relative.toLowerCase() == 'version.dll',
+    );
+    final previouslyManaged =
+        result.receiptVersion != null ||
+        persistedInstalledVersion != null ||
+        result.validFiles.isNotEmpty ||
+        result.modifiedFiles.isNotEmpty;
+    if (versionDllMissing && previouslyManaged) {
+      await log.info(
+        'Telemetria: version.dll ausente em instalação previamente gerenciada '
+        '(${result.status.name}) em $directorySnapshot.',
+      );
+      await diagnostics.record(
+        'version_dll_missing_detected',
+        details: {
+          'gameDirectory': directorySnapshot,
+          'verificationStatus': result.status.name,
+          'receiptVersion': result.receiptVersion,
+          'persistedInstalledVersion': persistedInstalledVersion,
+          'validFilesCount': result.validFiles.length,
+          'missingFiles': result.missingFiles,
+          'modifiedFilesCount': result.modifiedFiles.length,
+        },
+      );
     }
     await log.info(
       'Verificação concluída: ${result.status.name}; '
@@ -917,6 +976,10 @@ class LauncherController extends ChangeNotifier {
           'validating': validatingGameDirectory,
           'rejectedDirectory': rejectedGameDirectory,
           'error': gameDirectorySelectionError,
+          'rejection': gameDirectorySelectionRejection?.toDiagnosticJson(),
+          'recentRejections': List<Map<String, Object?>>.unmodifiable(
+            _recentDirectorySelectionRejections,
+          ),
         },
         'preInstallationChecks': [
           for (final check in preInstallationReport?.checks ?? const [])

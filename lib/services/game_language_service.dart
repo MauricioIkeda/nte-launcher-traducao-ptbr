@@ -892,7 +892,8 @@ class GameLanguageService {
   }
 
   Future<List<File>?> _targetedCandidateFiles(String? gameDirectory) async {
-    final dataPath = await _resolveGameDataPath(gameDirectory);
+    var dataPath = await _resolveGameDataPath(gameDirectory);
+    dataPath ??= await _inferClientDataPath(gameDirectory);
     if (dataPath == null) {
       return null;
     }
@@ -905,6 +906,35 @@ class GameLanguageService {
       for (final root in roots)
         for (final name in names) File(p.join(root, name)),
     ];
+  }
+
+  Future<String?> _inferClientDataPath(String? gameDirectory) async {
+    final local = _localAppData?.trim();
+    final game = gameDirectory?.trim();
+    if (local == null || local.isEmpty || game == null || game.isEmpty) {
+      return null;
+    }
+    final base = p.join(local, 'HT');
+    final hdDirectory = Directory(p.join(base, 'Saved_GlobalHd'));
+    if (InstallationService.isHdClientDirectory(game)) {
+      if (await hdDirectory.exists()) {
+        return p.normalize(p.absolute(hdDirectory.path));
+      }
+      return null;
+    }
+    final globalDirectory = Directory(p.join(base, 'Saved_Global'));
+    if (await hdDirectory.exists() && await globalDirectory.exists()) {
+      final epicExists = await Directory(
+        p.join(base, 'Saved_GlobalEpic'),
+      ).exists();
+      final steamExists = await Directory(
+        p.join(base, 'Saved_GlobalSteam'),
+      ).exists();
+      if (!epicExists && !steamExists) {
+        return p.normalize(p.absolute(globalDirectory.path));
+      }
+    }
+    return null;
   }
 
   Future<String?> _resolveGameDataPath(String? gameDirectory) async {
@@ -978,6 +1008,7 @@ class GameLanguageService {
     }
     return const {
       'saved_global',
+      'saved_globalhd',
       'saved_globalepic',
       'saved_globalsteam',
       'saved',
@@ -992,6 +1023,7 @@ class GameLanguageService {
     final base = p.join(local, 'HT');
     final roots = [
       p.join(base, 'Saved_Global', 'Config', 'Windows'),
+      p.join(base, 'Saved_GlobalHd', 'Config', 'Windows'),
       p.join(base, 'Saved_GlobalEpic', 'Config', 'Windows'),
       p.join(base, 'Saved_GlobalSteam', 'Config', 'Windows'),
       p.join(base, 'Saved', 'Config', 'Windows'),
@@ -1012,6 +1044,8 @@ class GameLanguageService {
     final candidate = p.normalize(p.absolute(value));
     final roots = [
       p.join(local, 'HT', 'Saved_Global', 'Config', 'Windows'),
+      p.join(local, 'HT', 'Saved_GlobalHd', 'Config', 'Windows'),
+      p.join(local, 'HT', 'Saved_GlobalHd', 'Config', 'WindowsClient'),
       p.join(local, 'HT', 'Saved_GlobalEpic', 'Config', 'Windows'),
       p.join(local, 'HT', 'Saved_GlobalSteam', 'Config', 'Windows'),
       p.join(local, 'HT', 'Saved', 'Config', 'Windows'),

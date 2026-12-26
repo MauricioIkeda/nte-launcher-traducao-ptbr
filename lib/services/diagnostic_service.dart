@@ -20,6 +20,7 @@ class DiagnosticService {
     required this.paths,
     required this.log,
     required this.installer,
+    this.localAppData,
   });
 
   static const _maxHistoryBytes = 512 * 1024;
@@ -31,6 +32,7 @@ class DiagnosticService {
   static const _maxManagedInstallations = 50;
   static const _maxInventoryEntries = 250;
   static const _maxModCandidateHashBytes = 32 * 1024 * 1024;
+  static const _maxOfficialLaunchHistoryEntries = 10;
 
   static const _knownProxyDlls = <String>{
     'version.dll',
@@ -56,7 +58,64 @@ class DiagnosticService {
   final AppPaths paths;
   final LauncherLog log;
   final InstallationService installer;
+  final String? localAppData;
   Future<void> _pendingHistoryWrite = Future<void>.value();
+
+  Future<List<Map<String, Object?>>>
+  syncOfficialLaunchAutomationHistory() async {
+    final latest = await _readJsonFile(paths.officialLaunchResultFile);
+    final history = await _readJsonListFile(paths.officialLaunchHistoryFile);
+    var changed = false;
+
+    if (latest is Map<String, Object?>) {
+      final redactedLatest = Map<String, Object?>.from(
+        _redactObject(latest) as Map,
+      );
+      final attemptId = redactedLatest['attemptId']?.toString();
+      final recordedAt = redactedLatest['recordedAt']?.toString();
+      final existingIndex = history.indexWhere((entry) {
+        if (attemptId != null && attemptId.isNotEmpty) {
+          return entry['attemptId']?.toString() == attemptId;
+        }
+        return recordedAt != null &&
+            recordedAt.isNotEmpty &&
+            entry['recordedAt']?.toString() == recordedAt;
+      });
+      if (existingIndex >= 0) {
+        if (jsonEncode(history[existingIndex]) != jsonEncode(redactedLatest)) {
+          history[existingIndex] = redactedLatest;
+          changed = true;
+        }
+      } else {
+        history.add(redactedLatest);
+        changed = true;
+      }
+    }
+
+    if (history.length > _maxOfficialLaunchHistoryEntries) {
+      history.removeRange(0, history.length - _maxOfficialLaunchHistoryEntries);
+      changed = true;
+    }
+
+    if (changed) {
+      try {
+        await paths.diagnostics.create(recursive: true);
+        final temporary = File('${paths.officialLaunchHistoryFile.path}.tmp');
+        await temporary.writeAsString(
+          '${const JsonEncoder.withIndent('  ').convert(history)}\n',
+          flush: true,
+        );
+        if (await paths.officialLaunchHistoryFile.exists()) {
+          await paths.officialLaunchHistoryFile.delete();
+        }
+        await temporary.rename(paths.officialLaunchHistoryFile.path);
+      } catch (_) {
+        // Diagnostics must never prevent the launcher from working.
+      }
+    }
+
+    return List.unmodifiable(history);
+  }
 
   Future<void> record(String event, {Map<String, Object?> details = const {}}) {
     _pendingHistoryWrite = _pendingHistoryWrite.then((_) async {
@@ -159,6 +218,8 @@ class DiagnosticService {
       'lastOfficialLaunchAutomation': await _readJsonFile(
         paths.officialLaunchResultFile,
       ),
+      'officialLaunchAutomationHistory':
+          await syncOfficialLaunchAutomationHistory(),
       'operationHistory': operationHistory,
       'embeddedLogs': {
         'launcher': await log.diagnosticExcerpts(
@@ -611,6 +672,48 @@ class DiagnosticService {
           includeHash: true,
         ),
       },
+      'versionDllTelemetry': await _collectVersionDllTelemetry(
+        gameDirectory,
+        File(p.join(win64, 'version.dll')),
+        operationHistory,
+        lastDispatch,
+      ),
+    };
+  }
+
+  Future<Map<String, Object?>> _collectVersionDllTelemetry(
+    String gameDirectory,
+    File versionDllFile,
+    List<Object?> operationHistory,
+    DateTime? lastDispatch,
+  ) async {
+    final present = await versionDllFile.exists();
+    final hasReceipt = await installer.hasReceipt(gameDirectory);
+    final missingEvents = operationHistory
+        .whereType<Map<Object?, Object?>>()
+        .where((event) => event['event'] == 'version_dll_missing_detected')
+        .toList(growable: false);
+    final lastMissingAt = _latestEventTime(
+      operationHistory,
+      'version_dll_missing_detected',
+    );
+    final lastOfficialAutomation = await _readJsonFile(
+      paths.officialLaunchResultFile,
+    );
+    final hadOfficialLaunch =
+        lastDispatch != null || lastOfficialAutomation != null;
+    final missingAfterOfficialLaunch =
+        !present &&
+        (hasReceipt || missingEvents.isNotEmpty) &&
+        hadOfficialLaunch;
+
+    return {
+      'present': present,
+      'hasManagedReceipt': hasReceipt,
+      'missingAfterOfficialLaunch': missingAfterOfficialLaunch,
+      'detectedMissingEventsCount': missingEvents.length,
+      'lastDetectedMissingAt': lastMissingAt?.toIso8601String(),
+      'lastOfficialLaunchDispatchedAt': lastDispatch?.toIso8601String(),
     };
   }
 
@@ -968,22 +1071,26 @@ class DiagnosticService {
       return const [];
     }
     final candidates = <File>[];
-    for (final launcherDirectory in ['NTEGlobal', 'NTE Global', '']) {
-      final root = Directory(
-        p.joinAll([
-          gameDirectory,
-          if (launcherDirectory.isNotEmpty) launcherDirectory,
-          'UserData',
-          'Log',
-        ]),
-      );
-      for (final name in const [
-        'NTEGlobalGame.log',
-        'NTEGlobalUpdate.log',
-        'NTEGlobalBrowser.log',
-        'crash.log',
-      ]) {
-        candidates.add(File(p.join(root.path, name)));
+    for (final searchRoot in InstallationService.launcherSearchRoots(
+      gameDirectory,
+    )) {
+      for (final launcherDirectory in ['NTEGlobal', 'NTE Global', '']) {
+        final root = Directory(
+          p.joinAll([
+            searchRoot,
+            if (launcherDirectory.isNotEmpty) launcherDirectory,
+            'UserData',
+            'Log',
+          ]),
+        );
+        for (final name in const [
+          'NTEGlobalGame.log',
+          'NTEGlobalUpdate.log',
+          'NTEGlobalBrowser.log',
+          'crash.log',
+        ]) {
+          candidates.add(File(p.join(root.path, name)));
+        }
       }
     }
     candidates.add(
@@ -1038,25 +1145,38 @@ class DiagnosticService {
         });
       }
     }
-    results.addAll(await _filteredUnrealLogs());
+    results.addAll(await _filteredUnrealLogs(gameDirectory));
     return results.take(_maxGameLogs).toList(growable: false);
   }
 
-  Future<List<Map<String, Object?>>> _filteredUnrealLogs() async {
-    final localAppData = Platform.environment['LOCALAPPDATA'];
-    if (localAppData == null || localAppData.trim().isEmpty) return const [];
-    final root = Directory(p.join(localAppData, 'HT', 'Saved_Global', 'Logs'));
-    if (!await root.exists()) return const [];
+  Future<List<Map<String, Object?>>> _filteredUnrealLogs(
+    String? gameDirectory,
+  ) async {
+    final local = localAppData ?? Platform.environment['LOCALAPPDATA'];
+    if (local == null || local.trim().isEmpty) return const [];
+    final isHd = InstallationService.isHdClientDirectory(gameDirectory);
+    final profileNames = isHd
+        ? const ['Saved_GlobalHd', 'Saved_Global']
+        : const ['Saved_Global', 'Saved_GlobalHd'];
     final files = <File>[];
-    try {
-      await for (final entity in root.list(followLinks: false)) {
-        if (entity is File && entity.path.toLowerCase().endsWith('.log')) {
-          files.add(entity);
+    final seen = <String>{};
+    for (final profile in profileNames) {
+      final root = Directory(p.join(local, 'HT', profile, 'Logs'));
+      if (!await root.exists()) continue;
+      try {
+        await for (final entity in root.list(followLinks: false)) {
+          if (entity is File && entity.path.toLowerCase().endsWith('.log')) {
+            final normalized = p.normalize(entity.path).toLowerCase();
+            if (seen.add(normalized)) {
+              files.add(entity);
+            }
+          }
         }
+      } catch (_) {
+        continue;
       }
-    } catch (_) {
-      return const [];
     }
+    if (files.isEmpty) return const [];
     files.sort((first, second) {
       try {
         return second.lastModifiedSync().compareTo(first.lastModifiedSync());
@@ -1490,6 +1610,22 @@ class DiagnosticService {
       return DateTime.tryParse(item['at']?.toString() ?? '')?.toUtc();
     }
     return null;
+  }
+
+  Future<List<Map<String, Object?>>> _readJsonListFile(File file) async {
+    if (!await file.exists()) return <Map<String, Object?>>[];
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! List) {
+        return <Map<String, Object?>>[];
+      }
+      return decoded
+          .whereType<Map>()
+          .map((entry) => Map<String, Object?>.from(entry))
+          .toList();
+    } catch (_) {
+      return <Map<String, Object?>>[];
+    }
   }
 
   Future<Map<String, Object?>?> _readJsonFile(File file) async {

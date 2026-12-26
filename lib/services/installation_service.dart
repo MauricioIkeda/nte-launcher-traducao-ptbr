@@ -61,13 +61,22 @@ class InstallationService {
   /// For HD installations (`<root>/hd/Client/...`), the game client sits inside
   /// `hd/` while `NTEGlobalLauncher.exe`, `NTEGlobal/`, and Steam/Epic store
   /// manifests remain in `<root>`.
-  static List<String> launcherSearchRoots(String gameDirectory) {
-    final normalized = p.normalize(p.absolute(gameDirectory));
+  static bool isHdClientDirectory(String? gameDirectory) {
+    final trimmed = gameDirectory?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return false;
+    }
+    final normalized = p.normalize(p.absolute(trimmed));
     final compactName = p
         .basename(normalized)
         .replaceAll(RegExp(r'[\s_-]+'), '')
         .toLowerCase();
-    if (compactName == _hdDirectoryName) {
+    return compactName == _hdDirectoryName;
+  }
+
+  static List<String> launcherSearchRoots(String gameDirectory) {
+    final normalized = p.normalize(p.absolute(gameDirectory));
+    if (isHdClientDirectory(normalized)) {
       final parent = p.dirname(normalized);
       if (parent != normalized) {
         return [normalized, parent];
@@ -122,13 +131,38 @@ class InstallationService {
     return null;
   }
 
-  Future<GameDirectoryResolution?> resolveGameDirectory(String path) async {
+  Future<GameDirectoryResolution?> resolveGameDirectory(String path) async =>
+      (await inspectGameDirectory(path)).resolution;
+
+  Future<GameDirectoryValidationResult> inspectGameDirectory(
+    String path,
+  ) async {
     final selected = path.trim();
     if (selected.isEmpty) {
-      return null;
+      return const GameDirectoryValidationResult.rejected(
+        GameDirectoryRejection(
+          selectedDirectory: '',
+          code: GameDirectoryRejectionCode.emptyPath,
+          missingMarkers: ['HTGame.exe', gameExecutable],
+          candidates: [],
+          userMessage: 'Nenhuma pasta do jogo foi informada.',
+        ),
+      );
     }
 
     final selectedDirectory = p.normalize(p.absolute(selected));
+    if (!await Directory(selectedDirectory).exists()) {
+      return GameDirectoryValidationResult.rejected(
+        GameDirectoryRejection(
+          selectedDirectory: selectedDirectory,
+          code: GameDirectoryRejectionCode.notFound,
+          missingMarkers: const ['HTGame.exe', gameExecutable],
+          candidates: const [],
+          userMessage: 'A pasta selecionada não existe.',
+        ),
+      );
+    }
+
     final compactName = p
         .basename(selectedDirectory)
         .replaceAll(RegExp(r'[\s_-]+'), '')
@@ -155,23 +189,72 @@ class InstallationService {
       }
     }
 
+    final inspected = <GameDirectoryCandidateDiagnostic>[];
     for (final candidate in candidates.toSet()) {
       final clientExecutable = File(
         p.joinAll([candidate, ..._clientExecutableSegments]),
       );
-      if (!await clientExecutable.exists()) {
-        continue;
-      }
+      final clientExists = await clientExecutable.exists();
       final launcher = await findGameLauncher(candidate);
-      if (launcher != null) {
-        return GameDirectoryResolution(
-          gameDirectory: candidate,
-          launcherExecutable: launcher.path,
-          selectedDirectory: selectedDirectory,
+      final launcherExists = launcher != null;
+      inspected.add(
+        GameDirectoryCandidateDiagnostic(
+          directory: candidate,
+          clientExecutablePath: clientExecutable.path,
+          clientExists: clientExists,
+          launcherExecutablePath: launcher?.path,
+          launcherExists: launcherExists,
+        ),
+      );
+      if (clientExists && launcherExists) {
+        return GameDirectoryValidationResult.valid(
+          GameDirectoryResolution(
+            gameDirectory: candidate,
+            launcherExecutable: launcher.path,
+            selectedDirectory: selectedDirectory,
+          ),
         );
       }
     }
-    return null;
+
+    final anyLauncherFound = inspected.any((item) => item.launcherExists);
+    final anyClientFound = inspected.any((item) => item.clientExists);
+    final GameDirectoryRejectionCode code;
+    final List<String> missingMarkers;
+    final String userMessage;
+    if (anyLauncherFound && !anyClientFound) {
+      code = GameDirectoryRejectionCode.missingClient;
+      missingMarkers = const ['HTGame.exe'];
+      userMessage =
+          'Não foi possível localizar uma instalação completa do NTE: faltou o '
+          'executável do jogo (Client\\WindowsNoEditor\\HT\\Binaries\\'
+          'Win64\\HTGame.exe). Selecione a pasta onde o cliente completo do '
+          'NTE está instalado.';
+    } else if (anyClientFound && !anyLauncherFound) {
+      code = GameDirectoryRejectionCode.missingLauncher;
+      missingMarkers = const [gameExecutable];
+      userMessage =
+          'Não foi possível localizar uma instalação completa do NTE: faltou o '
+          'launcher oficial do jogo (NTEGlobalLauncher.exe). Selecione a pasta '
+          'principal do NTE ou a subpasta hd dentro dela.';
+    } else {
+      code = GameDirectoryRejectionCode.missingBoth;
+      missingMarkers = const ['HTGame.exe', gameExecutable];
+      userMessage =
+          'Não foi possível localizar uma instalação completa do NTE: não '
+          'foram encontrados HTGame.exe nem NTEGlobalLauncher.exe nessa pasta. '
+          'Selecione a pasta principal do NTE ou a subpasta NTEGlobal.';
+    }
+
+    return GameDirectoryValidationResult.rejected(
+      GameDirectoryRejection(
+        selectedDirectory: selectedDirectory,
+        code: code,
+        missingMarkers: missingMarkers,
+        candidates: List.unmodifiable(inspected),
+        userMessage: userMessage,
+      ),
+    );
   }
 
   static Future<File?> findGameLauncher(String gameDirectory) async {
@@ -1126,6 +1209,83 @@ class GameDirectoryResolution {
   final String selectedDirectory;
 
   bool get wasAdjusted => !p.equals(gameDirectory, selectedDirectory);
+}
+
+enum GameDirectoryRejectionCode {
+  emptyPath('empty_path'),
+  notFound('not_found'),
+  missingClient('missing_client'),
+  missingLauncher('missing_launcher'),
+  missingBoth('missing_both');
+
+  const GameDirectoryRejectionCode(this.code);
+
+  final String code;
+}
+
+class GameDirectoryCandidateDiagnostic {
+  const GameDirectoryCandidateDiagnostic({
+    required this.directory,
+    required this.clientExecutablePath,
+    required this.clientExists,
+    required this.launcherExecutablePath,
+    required this.launcherExists,
+  });
+
+  final String directory;
+  final String clientExecutablePath;
+  final bool clientExists;
+  final String? launcherExecutablePath;
+  final bool launcherExists;
+
+  Map<String, Object?> toDiagnosticJson() => {
+    'directory': directory,
+    'clientExecutablePath': clientExecutablePath,
+    'clientExists': clientExists,
+    'launcherExecutablePath': launcherExecutablePath,
+    'launcherExists': launcherExists,
+  };
+}
+
+class GameDirectoryRejection {
+  const GameDirectoryRejection({
+    required this.selectedDirectory,
+    required this.code,
+    required this.missingMarkers,
+    required this.candidates,
+    required this.userMessage,
+  });
+
+  final String selectedDirectory;
+  final GameDirectoryRejectionCode code;
+  final List<String> missingMarkers;
+  final List<GameDirectoryCandidateDiagnostic> candidates;
+  final String userMessage;
+
+  Map<String, Object?> toDiagnosticJson() => {
+    'selectedDirectory': selectedDirectory,
+    'code': code.code,
+    'missingMarkers': missingMarkers,
+    'userMessage': userMessage,
+    'candidates': [
+      for (final candidate in candidates) candidate.toDiagnosticJson(),
+    ],
+  };
+}
+
+class GameDirectoryValidationResult {
+  const GameDirectoryValidationResult.valid(
+    GameDirectoryResolution this.resolution,
+  ) : rejection = null;
+
+  const GameDirectoryValidationResult.rejected(
+    GameDirectoryRejection this.rejection,
+  ) : resolution = null;
+
+  final GameDirectoryResolution? resolution;
+  final GameDirectoryRejection? rejection;
+
+  bool get isValid => resolution != null;
 }
 
 class InstallationException implements Exception {

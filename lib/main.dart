@@ -1648,6 +1648,23 @@ class _GameDirectorySelectionNotice extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (!validating &&
+                    (controller
+                            .gameDirectorySelectionRejection
+                            ?.missingMarkers
+                            .isNotEmpty ??
+                        false)) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    'Faltando: ${controller.gameDirectorySelectionRejection!.missingMarkers.join(', ')}',
+                    style: const TextStyle(
+                      color: Color(0xFFFFCF70),
+                      fontSize: 8.5,
+                      fontWeight: FontWeight.w700,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 3),
                 Text(
                   description,

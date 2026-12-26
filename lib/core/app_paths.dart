@@ -47,4 +47,6 @@ class AppPaths {
             'official-launch-result.json',
           ),
   );
+  File get officialLaunchHistoryFile =>
+      File(p.join(diagnostics.path, 'official-launch-history.json'));
 }

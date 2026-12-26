@@ -488,10 +488,17 @@ class GamePlatformService {
     );
   }
 
+  static String officialLauncherWorkingDirectory(String executable) =>
+      File(executable).parent.path;
+
   static Future<void> _openOfficialLauncher(
     String executable,
     String gameDirectory,
-  ) => _launchGameExecutable(executable, const [], gameDirectory);
+  ) => _launchGameExecutable(
+    executable,
+    const [],
+    officialLauncherWorkingDirectory(executable),
+  );
 
   static Future<File?> findInternalOfficialLauncher(
     String selectedLauncher,
@@ -551,7 +558,7 @@ class OfficialLauncherAutomationService {
       await GamePlatformService._launchGameExecutable(
         executable,
         const [],
-        gameDirectory,
+        GamePlatformService.officialLauncherWorkingDirectory(executable),
       );
       return;
     }
@@ -565,7 +572,7 @@ class OfficialLauncherAutomationService {
       await GamePlatformService._launchGameExecutable(
         executable,
         const [],
-        gameDirectory,
+        GamePlatformService.officialLauncherWorkingDirectory(executable),
       );
       return;
     }

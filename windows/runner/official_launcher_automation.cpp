@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <chrono>
@@ -9,11 +10,13 @@
 #include <cstdio>
 #include <string>
 #include <thread>
+#include <unordered_set>
 
 namespace {
 
 constexpr char kReadyMarker[] = "all ready, wait for start game";
 constexpr char kStartedMarker[] = "GameClientAgent::launchGame]  start game";
+constexpr wchar_t kGameClientExecutable[] = L"HTGame.exe";
 constexpr char kLauncherPrefix[] = "--official-launcher-hex=";
 constexpr char kInternalPrefix[] = "--internal-launcher-hex=";
 constexpr char kLogPrefix[] = "--official-log-hex=";
@@ -337,6 +340,37 @@ bool ClickPlay(HWND window) {
   return ::PostMessageW(window, WM_LBUTTONUP, 0, point) != FALSE;
 }
 
+std::unordered_set<DWORD> ListRunningProcessIds(
+    const std::wstring& executable_name) {
+  std::unordered_set<DWORD> process_ids;
+  HANDLE snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    return process_ids;
+  }
+  PROCESSENTRY32W entry = {};
+  entry.dwSize = sizeof(entry);
+  if (::Process32FirstW(snapshot, &entry)) {
+    do {
+      if (EqualsIgnoreCase(entry.szExeFile, executable_name)) {
+        process_ids.insert(entry.th32ProcessID);
+      }
+    } while (::Process32NextW(snapshot, &entry));
+  }
+  ::CloseHandle(snapshot);
+  return process_ids;
+}
+
+bool HasNewRunningProcess(const std::wstring& executable_name,
+                          const std::unordered_set<DWORD>& baseline_pids) {
+  const auto current_pids = ListRunningProcessIds(executable_name);
+  for (DWORD pid : current_pids) {
+    if (baseline_pids.find(pid) == baseline_pids.end()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool LaunchOfficialLauncher(const std::wstring& launcher) {
   SHELLEXECUTEINFOW execute = {};
   execute.cbSize = sizeof(execute);
@@ -390,6 +424,7 @@ int RunOfficialLauncherAutomation(
   }
   WriteAutomationResult(-1, "paths_validated");
 
+  const auto baseline_game_pids = ListRunningProcessIds(kGameClientExecutable);
   uint64_t log_offset = FileSizeOrZero(log);
   if (!LaunchOfficialLauncher(launcher)) {
     return FinishAutomation(11, "official_launcher_start_failed");
@@ -429,6 +464,9 @@ int RunOfficialLauncherAutomation(
     ReadAppendedLog(log, &log_offset, &appended_log);
     if (appended_log.find(kStartedMarker) != std::string::npos) {
       return FinishAutomation(0, "game_start_confirmed");
+    }
+    if (HasNewRunningProcess(kGameClientExecutable, baseline_game_pids)) {
+      return FinishAutomation(0, "game_start_confirmed_by_process");
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
   }
