@@ -182,12 +182,13 @@ void main() {
             p.join(root.path, 'NTEGlobalLauncher.exe'),
           ).writeAsBytes(const [77, 90]);
 
+          final storage = await installer.receipts.storageFor(root.path);
           await installer.receipts.write(
             root.path,
             InstallReceipt(
               schemaVersion: 2,
               translationVersion: 'nte-test-1',
-              gameDirectory: root.path,
+              gameDirectory: storage.gameDirectory,
               installedAt: DateTime.utc(2026, 12, 26, 12),
               manifestPublishedAt: DateTime.utc(2026, 12, 26, 11),
               files: const [
