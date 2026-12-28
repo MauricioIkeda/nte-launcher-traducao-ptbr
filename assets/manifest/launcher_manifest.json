@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "version": "1.4.16",
-  "publishedAt": "2026-12-26T17:36:24Z",
+  "version": "1.4.17",
+  "publishedAt": "2026-12-28T19:19:57Z",
   "installer": {
-    "url": "https://github.com/MauricioIkeda/nte-launcher-traducao-ptbr/releases/download/v1.4.16/NTE-Launcher-Traducao-PTBR-Setup.exe",
-    "size": 19623164,
-    "sha256": "a3de44d487ac842ba45f549c584dbafebdbca47b59459c7688ebeaa52069fdd3"
+    "url": "https://github.com/MauricioIkeda/nte-launcher-traducao-ptbr/releases/download/v1.4.17/NTE-Launcher-Traducao-PTBR-Setup.exe",
+    "size": 19642651,
+    "sha256": "30517e9583e4f784fe016619ff95fc8e85f5ef5a24563481d2d9ac7c46419ecb"
   },
-  "releaseNotes": "Diagnóstico mais completo para o cliente HD, suporte ao perfil Saved_GlobalHd, automação do launcher oficial mais confiável, telemetria de integridade do version.dll e orientação clara ao selecionar pasta inválida (Issue #62).",
+  "releaseNotes": "Suporte completo às pastas fhd/uhd e Category dinâmico (Issue #63), busca automática multi-disco (Config.ini, Registro, Steam e Epic), instalação dividida, normalização de subpastas e diagnóstico/idioma expandidos.",
   "mandatory": true
 }
