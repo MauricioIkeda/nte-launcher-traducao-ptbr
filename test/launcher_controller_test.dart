@@ -15,6 +15,7 @@ import 'package:nte_translation_launcher/services/app_update_service.dart';
 import 'package:nte_translation_launcher/services/download_service.dart';
 import 'package:nte_translation_launcher/services/elevation_service.dart';
 import 'package:nte_translation_launcher/services/file_integrity_service.dart';
+import 'package:nte_translation_launcher/services/game_directory_discovery_service.dart';
 import 'package:nte_translation_launcher/services/game_platform_service.dart';
 import 'package:nte_translation_launcher/services/installation_service.dart';
 import 'package:nte_translation_launcher/services/legacy_migration_service.dart';
@@ -80,6 +81,59 @@ void main() {
       );
       await controller.installLauncherUpdate();
       expect(updates.downloads, 2);
+    },
+  );
+
+  test(
+    'unavailable saved directory falls back to ...\\hd for this session without overwriting the saved preference',
+    () async {
+      final savedMissing = p.join(
+        sandbox.path,
+        'ExternalDrive',
+        'Neverness To Everness',
+      );
+      final fallbackRoot = Directory(
+        p.join(sandbox.path, 'SimDrive', 'Neverness To Everness'),
+      );
+      final hd = Directory(p.join(fallbackRoot.path, 'hd'));
+      final hdExe = File(
+        p.join(
+          hd.path,
+          'Client',
+          'WindowsNoEditor',
+          'HT',
+          'Binaries',
+          'Win64',
+          'HTGame.exe',
+        ),
+      );
+      await hdExe.parent.create(recursive: true);
+      await hdExe.writeAsBytes(const [77, 90]);
+      final launcher = File(p.join(fallbackRoot.path, 'NTEGlobalLauncher.exe'));
+      await launcher.writeAsBytes(const [77, 90]);
+
+      final settings = _FakeSettings(savedMissing);
+      final controller = harness.controller(
+        manifest: testManifest(contents: contents),
+        contents: contents,
+        settings: settings,
+        directoryDiscovery: GameDirectoryDiscoveryService(
+          registryReader: () async => const [],
+          drivesProvider: () async => [p.join(sandbox.path, 'SimDrive')],
+          steamRoots: const [],
+          epicInstallationsFile: File(p.join(sandbox.path, 'no_epic.dat')),
+          epicManifestDirectory: Directory(p.join(sandbox.path, 'no_epic')),
+          useIsolateForDiskScan: false,
+        ),
+      );
+
+      await controller.initialize();
+
+      expect(
+        p.normalize(controller.gameDirectory!),
+        p.normalize(p.absolute(hd.path)),
+      );
+      expect(await settings.getGameDirectory(), savedMissing);
     },
   );
 
@@ -642,6 +696,7 @@ class _Harness {
     GamePlatformService? gamePlatforms,
     AppUpdateService? appUpdates,
     PreInstallationService? preInstallation,
+    GameDirectoryDiscoveryService? directoryDiscovery,
     bool autoInstall = false,
   }) {
     final actualVerifier =
@@ -672,6 +727,7 @@ class _Harness {
       ),
       preInstallation:
           preInstallation ?? _PassingPreInstallationService(installer, log),
+      directoryDiscovery: directoryDiscovery,
       autoInstall: autoInstall,
     );
   }

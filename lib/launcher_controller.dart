@@ -225,18 +225,25 @@ class LauncherController extends ChangeNotifier {
       );
       final savedOfficialLauncher = await settings
           .getOfficialLauncherExecutable();
+      var initialSource = _InitialGameDirectorySource.none;
       GameDirectoryResolution? resolvedInitial = savedGameDirectory == null
           ? null
           : await installer.resolveGameDirectory(
               savedGameDirectory,
               preferredLauncherExecutable: savedOfficialLauncher,
             );
+      if (resolvedInitial != null) {
+        initialSource = _InitialGameDirectorySource.saved;
+      }
       if (resolvedInitial == null) {
         const defaultPath = r'C:\Program Files\Neverness To Everness';
         resolvedInitial = await installer.resolveGameDirectory(
           defaultPath,
           preferredLauncherExecutable: savedOfficialLauncher,
         );
+        if (resolvedInitial != null) {
+          initialSource = _InitialGameDirectorySource.defaultPath;
+        }
       }
       if (resolvedInitial == null && _canRunSystemDiscovery) {
         final discovered = await directoryDiscovery.discover(
@@ -244,11 +251,28 @@ class LauncherController extends ChangeNotifier {
           includeMultiDriveScan: true,
         );
         resolvedInitial = discovered.resolution;
+        if (resolvedInitial != null) {
+          initialSource = _InitialGameDirectorySource.autoDiscovery;
+        }
       }
       if (resolvedInitial != null) {
         gameDirectory = resolvedInitial.gameDirectory;
-        await _persistOfficialLauncherForResolution(resolvedInitial);
-        if (savedGameDirectory != null && resolvedInitial.wasAdjusted) {
+        // A saved folder that is temporarily unavailable (e.g. an external
+        // drive disconnected) must never be overwritten by a fallback found
+        // through the default path or auto-discovery: the fallback is used
+        // only for this session.
+        final mayPersist =
+            initialSource == _InitialGameDirectorySource.saved ||
+            savedGameDirectory == null;
+        if (mayPersist) {
+          await _persistOfficialLauncherForResolution(resolvedInitial);
+        } else {
+          officialLauncherExecutable = resolvedInitial.isSplitInstallation
+              ? resolvedInitial.launcherExecutable
+              : null;
+        }
+        if (initialSource == _InitialGameDirectorySource.saved &&
+            resolvedInitial.wasAdjusted) {
           await settings.setGameDirectory(gameDirectory!);
           await log.info(
             'Pasta do jogo normalizada de $savedGameDirectory para '
@@ -256,6 +280,11 @@ class LauncherController extends ChangeNotifier {
           );
         } else if (savedGameDirectory == null) {
           await settings.setGameDirectory(gameDirectory!);
+        } else if (!mayPersist) {
+          await log.info(
+            'Pasta salva $savedGameDirectory indisponível; usando '
+            '$gameDirectory apenas nesta sessão (preferência preservada).',
+          );
         }
       } else {
         gameDirectory = null;
@@ -1230,3 +1259,5 @@ class LauncherController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+enum _InitialGameDirectorySource { none, saved, defaultPath, autoDiscovery }

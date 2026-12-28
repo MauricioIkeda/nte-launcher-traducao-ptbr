@@ -1,6 +1,9 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+
+import 'package:ffi/ffi.dart';
 
 import 'package:path/path.dart' as p;
 
@@ -384,19 +387,6 @@ class GameDirectoryDiscoveryService {
     );
   }
 
-  /// Tries to locate the official `NTEGlobalLauncher.exe` from the Windows
-  /// Registry or common roots when a client folder is in a split location.
-  Future<File?> findOfficialLauncher() async {
-    final registryDirs = await readRegistryInstallDirectories();
-    for (final dir in registryDirs) {
-      final found = await InstallationService.findGameLauncher(dir);
-      if (found != null) {
-        return found;
-      }
-    }
-    return null;
-  }
-
   Future<List<String>> readRegistryInstallDirectories() async {
     final custom = _registryReader;
     if (custom != null) {
@@ -531,7 +521,25 @@ class GameDirectoryDiscoveryService {
     return existing;
   }
 
+  /// Global upper bound for the multi-drive scan, so a slow/unresponsive
+  /// drive can never block startup or leave the UI stuck on "BUSCANDO...".
+  static const multiDriveScanTimeout = Duration(seconds: 7);
+
+  static const _driveRemovable = 2;
+  static const _driveFixed = 3;
+
   Future<List<String>> scanMultiDriveDirectories() async {
+    try {
+      return await _scanMultiDriveDirectoriesUnbounded().timeout(
+        multiDriveScanTimeout,
+        onTimeout: () => const <String>[],
+      );
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  Future<List<String>> _scanMultiDriveDirectoriesUnbounded() async {
     final customDrives = _drivesProvider;
     if (customDrives != null) {
       final drives = await customDrives();
@@ -546,12 +554,40 @@ class GameDirectoryDiscoveryService {
     return _scanAllWindowsDrivesSync();
   }
 
+  /// Returns true for local fixed or removable drives only (Win32
+  /// `GetDriveTypeW`), skipping network (`DRIVE_REMOTE`), optical
+  /// (`DRIVE_CDROM`), unknown and missing roots.
+  static bool isScannableDriveType(int driveType) =>
+      driveType == _driveFixed || driveType == _driveRemovable;
+
+  static int _windowsDriveType(String root) {
+    try {
+      final kernel32 = DynamicLibrary.open('kernel32.dll');
+      final getDriveType = kernel32
+          .lookupFunction<
+            Uint32 Function(Pointer<Utf16>),
+            int Function(Pointer<Utf16>)
+          >('GetDriveTypeW');
+      final pointer = root.toNativeUtf16();
+      try {
+        return getDriveType(pointer);
+      } finally {
+        malloc.free(pointer);
+      }
+    } catch (_) {
+      return 0;
+    }
+  }
+
   static List<String> _scanAllWindowsDrivesSync() {
     final drives = <String>[];
     for (var code = 67; code <= 90; code++) {
       // C: through Z:
       final drive = '${String.fromCharCode(code)}:\\';
       try {
+        if (!isScannableDriveType(_windowsDriveType(drive))) {
+          continue;
+        }
         if (Directory(drive).existsSync()) {
           drives.add(drive);
         }
@@ -610,28 +646,172 @@ class GameDirectoryDiscoveryService {
 
     for (final key in _registryUninstallKeys) {
       try {
-        final result = await Process.run('reg', [
-          'query',
-          key,
-        ], runInShell: false).timeout(const Duration(seconds: 3));
-        if (result.exitCode != 0) {
-          continue;
-        }
-        final output = result.stdout.toString();
-        for (final rawLine in output.split(RegExp(r'\r?\n'))) {
-          final match = RegExp(
-            r'^\s*(InstallLocation|DisplayIcon|UninstallString)\s+REG_\w+\s+(.+)$',
-            caseSensitive: false,
-          ).firstMatch(rawLine);
-          if (match != null) {
-            addPath(match.group(2));
-          }
+        for (final value in _readRegistryValuesNative(key)) {
+          addPath(value);
         }
       } catch (_) {
         continue;
       }
     }
     return results;
+  }
+
+  static const _hkeyLocalMachine = 0x80000002;
+  static const _hkeyCurrentUser = 0x80000001;
+  static const _keyRead = 0x20019;
+  static const _regSz = 1;
+  static const _regExpandSz = 2;
+  static const _errorSuccess = 0;
+  static const _errorMoreData = 234;
+
+  /// Reads `InstallLocation`, `DisplayIcon` and `UninstallString` directly
+  /// through the Win32 registry API (`RegOpenKeyExW`/`RegQueryValueExW`),
+  /// which returns UTF-16 strings, so paths with accents (e.g.
+  /// `C:\Users\Usuário\Área de Trabalho\...`) are decoded losslessly,
+  /// unlike redirected `reg query` output that depends on the console code
+  /// page.
+  /// Test hook for the native UTF-16 registry reader.
+  static List<String> readRegistryValuesNativeForTesting(String fullKey) =>
+      _readRegistryValuesNative(fullKey);
+
+  static List<String> _readRegistryValuesNative(String fullKey) {
+    if (!Platform.isWindows) return const [];
+    final separator = fullKey.indexOf('\\');
+    if (separator <= 0) return const [];
+    final hiveName = fullKey.substring(0, separator).toUpperCase();
+    final subKey = fullKey.substring(separator + 1);
+    final hive = switch (hiveName) {
+      'HKLM' || 'HKEY_LOCAL_MACHINE' => _hkeyLocalMachine,
+      'HKCU' || 'HKEY_CURRENT_USER' => _hkeyCurrentUser,
+      _ => null,
+    };
+    if (hive == null) return const [];
+
+    final advapi32 = DynamicLibrary.open('advapi32.dll');
+    final openKey = advapi32
+        .lookupFunction<
+          Int32 Function(
+            IntPtr,
+            Pointer<Utf16>,
+            Uint32,
+            Uint32,
+            Pointer<IntPtr>,
+          ),
+          int Function(int, Pointer<Utf16>, int, int, Pointer<IntPtr>)
+        >('RegOpenKeyExW');
+    final queryValue = advapi32
+        .lookupFunction<
+          Int32 Function(
+            IntPtr,
+            Pointer<Utf16>,
+            Pointer<Uint32>,
+            Pointer<Uint32>,
+            Pointer<Uint8>,
+            Pointer<Uint32>,
+          ),
+          int Function(
+            int,
+            Pointer<Utf16>,
+            Pointer<Uint32>,
+            Pointer<Uint32>,
+            Pointer<Uint8>,
+            Pointer<Uint32>,
+          )
+        >('RegQueryValueExW');
+    final closeKey = advapi32
+        .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+          'RegCloseKey',
+        );
+
+    final values = <String>[];
+    final subKeyPtr = subKey.toNativeUtf16();
+    final handlePtr = calloc<IntPtr>();
+    try {
+      if (openKey(hive, subKeyPtr, 0, _keyRead, handlePtr) != _errorSuccess) {
+        return const [];
+      }
+      final handle = handlePtr.value;
+      try {
+        for (final name in const [
+          'InstallLocation',
+          'DisplayIcon',
+          'UninstallString',
+        ]) {
+          final value = _queryRegistryString(queryValue, handle, name);
+          if (value != null) values.add(value);
+        }
+      } finally {
+        closeKey(handle);
+      }
+    } finally {
+      calloc.free(subKeyPtr);
+      calloc.free(handlePtr);
+    }
+    return values;
+  }
+
+  static String? _queryRegistryString(
+    int Function(
+      int,
+      Pointer<Utf16>,
+      Pointer<Uint32>,
+      Pointer<Uint32>,
+      Pointer<Uint8>,
+      Pointer<Uint32>,
+    )
+    queryValue,
+    int handle,
+    String name,
+  ) {
+    final namePtr = name.toNativeUtf16();
+    final typePtr = calloc<Uint32>();
+    final sizePtr = calloc<Uint32>();
+    Pointer<Uint8> dataPtr = nullptr;
+    try {
+      var status = queryValue(
+        handle,
+        namePtr,
+        nullptr,
+        typePtr,
+        nullptr,
+        sizePtr,
+      );
+      if (status != _errorSuccess && status != _errorMoreData) {
+        return null;
+      }
+      if (typePtr.value != _regSz && typePtr.value != _regExpandSz) {
+        return null;
+      }
+      final byteCount = sizePtr.value;
+      if (byteCount == 0) return null;
+      // Allocate one extra UTF-16 unit to guarantee NUL termination.
+      dataPtr = calloc<Uint8>(byteCount + 2);
+      sizePtr.value = byteCount;
+      status = queryValue(handle, namePtr, nullptr, typePtr, dataPtr, sizePtr);
+      if (status != _errorSuccess) {
+        return null;
+      }
+      final units = dataPtr.cast<Uint16>();
+      final unitCount = sizePtr.value ~/ 2;
+      final codeUnits = <int>[];
+      for (var i = 0; i < unitCount; i++) {
+        final unit = units[i];
+        if (unit == 0) break;
+        codeUnits.add(unit);
+      }
+      var value = String.fromCharCodes(codeUnits);
+      if (typePtr.value == _regExpandSz) {
+        value = value.replaceAllMapped(RegExp(r'%([^%]+)%'), (match) {
+          return Platform.environment[match.group(1)!] ?? match.group(0)!;
+        });
+      }
+      return value;
+    } finally {
+      calloc.free(namePtr);
+      calloc.free(typePtr);
+      calloc.free(sizePtr);
+      if (dataPtr != nullptr) calloc.free(dataPtr);
+    }
   }
 
   Future<List<Directory>> _defaultSteamRoots() async {

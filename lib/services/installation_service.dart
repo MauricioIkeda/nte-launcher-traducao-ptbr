@@ -190,6 +190,14 @@ class InstallationService {
     return roots;
   }
 
+  /// True when [path]'s basename is an allowed official launcher executable
+  /// (`NTEGlobalLauncher.exe` or `NTE Global Launcher.exe`).
+  static bool isOfficialLauncherExecutableName(String path) {
+    final name = p.basename(path.trim()).toLowerCase();
+    return name == gameExecutable.toLowerCase() ||
+        name == alternateGameExecutable.toLowerCase();
+  }
+
   static File _clientExecutableFile(String root) =>
       File(p.joinAll([root, ..._clientExecutableSegments]));
 
@@ -223,17 +231,23 @@ class InstallationService {
     final found = <String>[];
     try {
       await for (final entity in directory.list(followLinks: false)) {
-        if (entity is! Directory) continue;
-        final compact = _compactName(entity.path);
-        if (compact.isEmpty || _ignoredVariantSubfolders.contains(compact)) {
+        // Per-entry resilience: a permission/IO error on one subfolder must
+        // not discard valid variants already found.
+        try {
+          if (entity is! Directory) continue;
+          final compact = _compactName(entity.path);
+          if (compact.isEmpty || _ignoredVariantSubfolders.contains(compact)) {
+            continue;
+          }
+          if (await _clientExecutableFile(entity.path).exists()) {
+            found.add(p.normalize(p.absolute(entity.path)));
+          }
+        } on FileSystemException {
           continue;
-        }
-        if (await _clientExecutableFile(entity.path).exists()) {
-          found.add(p.normalize(p.absolute(entity.path)));
         }
       }
     } on FileSystemException {
-      return const [];
+      // Keep whatever was found before the listing failed.
     }
     found.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     return found;
@@ -366,7 +380,8 @@ class InstallationService {
     final trimmedPreferred = preferredLauncherExecutable?.trim();
     if (trimmedPreferred != null && trimmedPreferred.isNotEmpty) {
       final preferredFile = File(p.normalize(p.absolute(trimmedPreferred)));
-      if (await preferredFile.exists()) {
+      if (isOfficialLauncherExecutableName(preferredFile.path) &&
+          await preferredFile.exists()) {
         validatedPreferredLauncher = preferredFile;
       }
     }
@@ -502,7 +517,7 @@ class InstallationService {
     final trimmedOfficial = officialLauncherPath?.trim();
     if (trimmedOfficial != null &&
         trimmedOfficial.isNotEmpty &&
-        trimmedOfficial.toLowerCase().endsWith('.exe')) {
+        isOfficialLauncherExecutableName(trimmedOfficial)) {
       final explicitFile = File(p.normalize(p.absolute(trimmedOfficial)));
       if (await explicitFile.exists()) {
         return explicitFile;

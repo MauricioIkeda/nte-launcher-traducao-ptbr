@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -471,6 +472,110 @@ void main() {
       );
     },
   );
+
+  group('Review hardening (Grongos)', () {
+    test('native registry reader preserves accented PT-BR paths', () async {
+      if (!Platform.isWindows) return;
+      const subKey = r'Software\NTE-Launcher-Discovery-Test-Accent';
+      const accented =
+          r'C:\Users\Usuário\Área de Trabalho\Neverness To Everness';
+      final add = await Process.run('reg', [
+        'add',
+        'HKCU\\$subKey',
+        '/v',
+        'InstallLocation',
+        '/t',
+        'REG_SZ',
+        '/d',
+        accented,
+        '/f',
+      ]);
+      expect(add.exitCode, 0, reason: add.stderr.toString());
+      try {
+        final values =
+            GameDirectoryDiscoveryService.readRegistryValuesNativeForTesting(
+              'HKCU\\$subKey',
+            );
+        expect(values, contains(accented));
+      } finally {
+        await Process.run('reg', ['delete', 'HKCU\\$subKey', '/f']);
+      }
+    });
+
+    test('multi-drive scan only accepts fixed and removable drive types', () {
+      expect(GameDirectoryDiscoveryService.isScannableDriveType(3), isTrue);
+      expect(GameDirectoryDiscoveryService.isScannableDriveType(2), isTrue);
+      for (final type in const [0, 1, 4, 5, 6]) {
+        expect(
+          GameDirectoryDiscoveryService.isScannableDriveType(type),
+          isFalse,
+        );
+      }
+      expect(
+        GameDirectoryDiscoveryService.multiDriveScanTimeout,
+        const Duration(seconds: 7),
+      );
+    });
+
+    test(
+      'multi-drive scan returns empty list when drives provider hangs past timeout',
+      () async {
+        final discovery = GameDirectoryDiscoveryService(
+          registryReader: () async => const [],
+          drivesProvider: () => Completer<List<String>>().future,
+          steamRoots: const [],
+          epicInstallationsFile: File(p.join(sandbox.path, 'missing_epic.dat')),
+          epicManifestDirectory: Directory(
+            p.join(sandbox.path, 'missing_epic'),
+          ),
+          useIsolateForDiskScan: false,
+        );
+        final stopwatch = Stopwatch()..start();
+        final result = await discovery.scanMultiDriveDirectories();
+        stopwatch.stop();
+        expect(result, isEmpty);
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 10)));
+      },
+      timeout: const Timeout(Duration(seconds: 20)),
+    );
+
+    test(
+      'ignores preferredLauncherExecutable that is not an official launcher name',
+      () async {
+        final clientDir = await _createClientRoot(
+          Directory(p.join(sandbox.path, 'DriveD')),
+          'ClientOnly',
+        );
+        final bogus = File(p.join(sandbox.path, 'BogusTools', 'malware.exe'));
+        await bogus.parent.create(recursive: true);
+        await bogus.writeAsBytes(const [77, 90]);
+
+        final rejected = await installer.resolveGameDirectory(
+          clientDir.path,
+          preferredLauncherExecutable: bogus.path,
+        );
+        expect(rejected, isNotNull);
+        expect(rejected!.isSplitInstallation, isTrue);
+        expect(rejected.launcherExecutable, isNull);
+
+        final official = await _createLauncher(
+          Directory(p.join(sandbox.path, 'DriveC', 'NTEGlobal')),
+        );
+        final accepted = await installer.resolveGameDirectory(
+          clientDir.path,
+          preferredLauncherExecutable: official.path,
+        );
+        expect(accepted!.launcherExecutable, official.path);
+        expect(
+          await InstallationService.findGameLauncher(
+            clientDir.path,
+            officialLauncherPath: bogus.path,
+          ),
+          isNull,
+        );
+      },
+    );
+  });
 
   group('Smart rejection & root HTGame.exe telemetry (Issue #63)', () {
     test(
