@@ -73,7 +73,10 @@ class GamePlatformService {
   final OfficialLauncherAutomation _officialLauncherAutomation;
   final OfficialLauncherOpener _officialLauncherOpener;
 
-  Future<GamePlatformInfo> detect(String gameDirectory) async {
+  Future<GamePlatformInfo> detect(
+    String gameDirectory, {
+    String? officialLauncherExecutable,
+  }) async {
     final epicV2Diagnostics = <String, Object?>{};
     final epic =
         await _detectEpicV2(gameDirectory, diagnostics: epicV2Diagnostics) ??
@@ -87,7 +90,10 @@ class GamePlatformService {
       return steam;
     }
 
-    final launcher = await InstallationService.findGameLauncher(gameDirectory);
+    final launcher = await InstallationService.findGameLauncher(
+      gameDirectory,
+      officialLauncherPath: officialLauncherExecutable,
+    );
     return GamePlatformInfo(
       platform: GamePlatform.official,
       label: 'LAUNCHER OFICIAL',
@@ -125,7 +131,15 @@ class GamePlatformService {
           );
         }
       case GamePlatform.official:
-        final executable = File(info.launchTarget);
+        final target = info.launchTarget.trim();
+        if (target.isEmpty) {
+          throw const GamePlatformException(
+            'NTEGlobalLauncher.exe não foi encontrado nesta instalação '
+            'dividida. Abra o jogo pelo launcher oficial do NTE ou use '
+            '"Buscar automaticamente".',
+          );
+        }
+        final executable = File(target);
         if (!await executable.exists()) {
           throw const GamePlatformException(
             'NTEGlobalLauncher.exe não foi encontrado.',
@@ -507,6 +521,7 @@ class GamePlatformService {
     final candidates = <File>[
       for (final root in InstallationService.launcherSearchRoots(
         gameDirectory,
+        officialLauncherPath: selectedLauncher,
       )) ...[
         File(p.join(root, 'NTEGlobal', 'NTEGlobalGame.exe')),
         File(p.join(root, 'NTE Global', 'NTEGlobalGame.exe')),

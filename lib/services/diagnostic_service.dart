@@ -152,6 +152,7 @@ class DiagnosticService {
     required String? gameDirectory,
     required GamePlatformInfo? gamePlatform,
     required TranslationManifest? manifest,
+    String? officialLauncherExecutable,
   }) async {
     await record(
       'diagnostic_export_requested',
@@ -167,11 +168,15 @@ class DiagnosticService {
     final operationHistory = await _readOperationHistory();
     final bootstrapHistory = await BootstrapDiagnostics.readRecent();
     final runtime = await _collectRuntime();
+    final resolvedOfficialLauncher =
+        officialLauncherExecutable ??
+        (launcherState['officialLauncherExecutable'] as String?);
     final game = await _collectGame(
       gameDirectory,
       gamePlatform,
       manifest,
       operationHistory,
+      officialLauncherExecutable: resolvedOfficialLauncher,
     );
     final payload = <String, Object?>{
       'schemaVersion': 4,
@@ -225,7 +230,10 @@ class DiagnosticService {
         'launcher': await log.diagnosticExcerpts(
           maxTotalBytes: _maxEmbeddedLauncherLogBytes,
         ),
-        'game': await _collectGameLogs(gameDirectory),
+        'game': await _collectGameLogs(
+          gameDirectory,
+          officialLauncherExecutable: resolvedOfficialLauncher,
+        ),
       },
     };
 
@@ -346,8 +354,9 @@ class DiagnosticService {
     String? gameDirectory,
     GamePlatformInfo? gamePlatform,
     TranslationManifest? manifest,
-    List<Object?> operationHistory,
-  ) async {
+    List<Object?> operationHistory, {
+    String? officialLauncherExecutable,
+  }) async {
     if (gameDirectory == null) {
       return {
         'selectedDirectory': null,
@@ -356,14 +365,20 @@ class DiagnosticService {
       };
     }
 
-    final resolution = await installer.resolveGameDirectory(gameDirectory);
+    final resolution = await installer.resolveGameDirectory(
+      gameDirectory,
+      preferredLauncherExecutable: officialLauncherExecutable,
+    );
     final normalizedDirectory = resolution?.gameDirectory ?? gameDirectory;
     final launcher = await InstallationService.findGameLauncher(
       normalizedDirectory,
+      officialLauncherPath:
+          officialLauncherExecutable ?? resolution?.launcherExecutable,
     );
     final internalLaunchers = <File>[
       for (final root in InstallationService.launcherSearchRoots(
         normalizedDirectory,
+        officialLauncherPath: officialLauncherExecutable ?? launcher?.path,
       )) ...[
         File(p.join(root, 'NTEGlobal', 'NTEGlobalGame.exe')),
         File(p.join(root, 'NTE Global', 'NTEGlobalGame.exe')),
@@ -422,7 +437,11 @@ class DiagnosticService {
       'receipt': receipt?.toJson(),
       'receiptError': receiptRead.error?.toString(),
       'temporaryReceiptFound': receiptRead.temporaryReceiptFound,
-      'actualGameBuildEvidence': await _gameBuildEvidence(normalizedDirectory),
+      'actualGameBuildEvidence': await _gameBuildEvidence(
+        normalizedDirectory,
+        officialLauncherExecutable:
+            officialLauncherExecutable ?? launcher?.path,
+      ),
       'sourceIdentityComparison': {
         'manifestGameBuildId': manifest?.gameBuildId,
         'installedGameBuildId': receipt?.gameBuildId,
@@ -471,10 +490,14 @@ class DiagnosticService {
     };
   }
 
-  Future<Map<String, Object?>> _gameBuildEvidence(String gameDirectory) async {
+  Future<Map<String, Object?>> _gameBuildEvidence(
+    String gameDirectory, {
+    String? officialLauncherExecutable,
+  }) async {
     final logRoots = <Directory>[
       for (final root in InstallationService.launcherSearchRoots(
         gameDirectory,
+        officialLauncherPath: officialLauncherExecutable,
       )) ...[
         Directory(p.join(root, 'NTEGlobal', 'UserData', 'Log')),
         Directory(p.join(root, 'NTE Global', 'UserData', 'Log')),
@@ -1065,14 +1088,16 @@ class DiagnosticService {
   }
 
   Future<List<Map<String, Object?>>> _collectGameLogs(
-    String? gameDirectory,
-  ) async {
+    String? gameDirectory, {
+    String? officialLauncherExecutable,
+  }) async {
     if (gameDirectory == null || !await Directory(gameDirectory).exists()) {
       return const [];
     }
     final candidates = <File>[];
     for (final searchRoot in InstallationService.launcherSearchRoots(
       gameDirectory,
+      officialLauncherPath: officialLauncherExecutable,
     )) {
       for (final launcherDirectory in ['NTEGlobal', 'NTE Global', '']) {
         final root = Directory(
@@ -1155,9 +1180,43 @@ class DiagnosticService {
     final local = localAppData ?? Platform.environment['LOCALAPPDATA'];
     if (local == null || local.trim().isEmpty) return const [];
     final isHd = InstallationService.isHdClientDirectory(gameDirectory);
+    final isFhd = InstallationService.isFhdClientDirectory(gameDirectory);
+    final isUhd = InstallationService.isUhdClientDirectory(gameDirectory);
     final profileNames = isHd
-        ? const ['Saved_GlobalHd', 'Saved_Global']
-        : const ['Saved_Global', 'Saved_GlobalHd'];
+        ? const [
+            'Saved_GlobalHd',
+            'Saved_Global',
+            'Saved_GlobalFhd',
+            'Saved_GlobalUhd',
+            'Saved_GlobalEpic',
+            'Saved_GlobalSteam',
+          ]
+        : isFhd
+        ? const [
+            'Saved_GlobalFhd',
+            'Saved_Global',
+            'Saved_GlobalHd',
+            'Saved_GlobalUhd',
+            'Saved_GlobalEpic',
+            'Saved_GlobalSteam',
+          ]
+        : isUhd
+        ? const [
+            'Saved_GlobalUhd',
+            'Saved_Global',
+            'Saved_GlobalFhd',
+            'Saved_GlobalHd',
+            'Saved_GlobalEpic',
+            'Saved_GlobalSteam',
+          ]
+        : const [
+            'Saved_Global',
+            'Saved_GlobalFhd',
+            'Saved_GlobalHd',
+            'Saved_GlobalUhd',
+            'Saved_GlobalEpic',
+            'Saved_GlobalSteam',
+          ];
     final files = <File>[];
     final seen = <String>{};
     for (final profile in profileNames) {

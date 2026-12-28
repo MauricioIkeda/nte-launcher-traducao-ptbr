@@ -11,6 +11,12 @@ abstract interface class LauncherSettings {
 
   Future<void> setGameDirectory(String value);
 
+  Future<String?> getOfficialLauncherExecutable();
+
+  Future<void> setOfficialLauncherExecutable(String value);
+
+  Future<void> clearOfficialLauncherExecutable();
+
   Future<String?> getInstalledVersion();
 
   Future<void> setInstalledVersion(String value);
@@ -36,6 +42,7 @@ class SettingsService implements LauncherSettings {
       _now = now ?? DateTime.now;
 
   static const _gameDirectoryKey = 'game_directory';
+  static const _officialLauncherExecutableKey = 'official_launcher_executable';
   static const _installedVersionKey = 'installed_version';
   static const _automaticLauncherUpdatesKey = 'automatic_launcher_updates';
   static const _officialAutoplayKey = 'official_autoplay';
@@ -56,6 +63,18 @@ class SettingsService implements LauncherSettings {
   @override
   Future<void> setGameDirectory(String value) =>
       _setValue(_gameDirectoryKey, value);
+
+  @override
+  Future<String?> getOfficialLauncherExecutable() =>
+      _getString(_officialLauncherExecutableKey);
+
+  @override
+  Future<void> setOfficialLauncherExecutable(String value) =>
+      _setValue(_officialLauncherExecutableKey, value);
+
+  @override
+  Future<void> clearOfficialLauncherExecutable() =>
+      _remove(_officialLauncherExecutableKey);
 
   @override
   Future<String?> getInstalledVersion() => _getString(_installedVersionKey);

@@ -8,6 +8,7 @@ import '../core/launcher_log.dart';
 import '../models/install_receipt.dart';
 import '../models/translation_manifest.dart';
 import 'file_integrity_service.dart';
+import 'game_directory_discovery_service.dart';
 import 'game_language_service.dart';
 import 'receipt_repository.dart';
 import 'safe_path_service.dart';
@@ -40,6 +41,25 @@ class InstallationService {
     'HTGame.exe',
   ];
   static const _hdDirectoryName = 'hd';
+  static const _fhdDirectoryName = 'fhd';
+  static const _uhdDirectoryName = 'uhd';
+  static const _knownVariantDirectoryNames = <String>[
+    _hdDirectoryName,
+    _fhdDirectoryName,
+    _uhdDirectoryName,
+  ];
+  static const _ignoredVariantSubfolders = <String>{
+    'nteglobal',
+    'client',
+    'engine',
+    'userdata',
+    'config',
+    'driver',
+    'i18n',
+    'locales',
+    'plugins',
+    'resfilesm',
+  };
 
   final AppPaths paths;
   final LauncherLog log;
@@ -52,91 +72,185 @@ class InstallationService {
   Future<bool> hasReceipt(String gameDirectory) async =>
       (await receipts.read(gameDirectory)).receipt != null;
 
-  Future<bool> isValidGameDirectory(String path) async =>
-      await resolveGameDirectory(path) != null;
+  Future<bool> isValidGameDirectory(
+    String path, {
+    String? preferredLauncherExecutable,
+  }) async =>
+      await resolveGameDirectory(
+        path,
+        preferredLauncherExecutable: preferredLauncherExecutable,
+      ) !=
+      null;
+
+  static String _compactName(String directoryPath) => p
+      .basename(p.normalize(p.absolute(directoryPath)))
+      .replaceAll(RegExp(r'[\s_-]+'), '')
+      .toLowerCase();
+
+  /// Returns `'hd'`, `'fhd'` or `null` when [gameDirectory] is one of the
+  /// known client variant subfolders.
+  static String? clientVariantName(String? gameDirectory) {
+    final trimmed = gameDirectory?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return null;
+    }
+    final compact = _compactName(trimmed);
+    if (_knownVariantDirectoryNames.contains(compact)) {
+      return compact;
+    }
+    return null;
+  }
+
+  /// Returns true when [gameDirectory] points to an `hd` client subfolder.
+  static bool isHdClientDirectory(String? gameDirectory) =>
+      clientVariantName(gameDirectory) == _hdDirectoryName;
+
+  /// Returns true when [gameDirectory] points to an `fhd` client subfolder.
+  static bool isFhdClientDirectory(String? gameDirectory) =>
+      clientVariantName(gameDirectory) == _fhdDirectoryName;
+
+  /// Returns true when [gameDirectory] points to a `uhd` client subfolder.
+  static bool isUhdClientDirectory(String? gameDirectory) =>
+      clientVariantName(gameDirectory) == _uhdDirectoryName;
+
+  /// Returns true when [gameDirectory] is a known client variant subfolder
+  /// (`hd`, `fhd` or `uhd`).
+  static bool isClientVariantDirectory(String? gameDirectory) =>
+      clientVariantName(gameDirectory) != null;
+
+  static bool _parentHostsOfficialLauncherSync(String directory) {
+    final parent = p.dirname(directory);
+    if (parent == directory) return false;
+    final compact = _compactName(directory);
+    if (compact == 'nteglobal') return false;
+    // Only consider parent for dynamic variant subfolders when this folder
+    // actually contains the real game client executable.
+    if (!_clientExecutableFile(directory).existsSync()) {
+      return false;
+    }
+    for (final marker in const [
+      'NTEGlobal',
+      'NTE Global',
+      gameExecutable,
+      alternateGameExecutable,
+    ]) {
+      final candidate = p.join(parent, marker);
+      if (Directory(candidate).existsSync() || File(candidate).existsSync()) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /// Returns the directories where `NTEGlobal` / `NTEGlobalLauncher.exe` and
   /// store manifests may live for [gameDirectory].
   ///
-  /// For HD installations (`<root>/hd/Client/...`), the game client sits inside
-  /// `hd/` while `NTEGlobalLauncher.exe`, `NTEGlobal/`, and Steam/Epic store
-  /// manifests remain in `<root>`.
-  static bool isHdClientDirectory(String? gameDirectory) {
-    final trimmed = gameDirectory?.trim();
-    if (trimmed == null || trimmed.isEmpty) {
-      return false;
-    }
-    final normalized = p.normalize(p.absolute(trimmed));
-    final compactName = p
-        .basename(normalized)
-        .replaceAll(RegExp(r'[\s_-]+'), '')
-        .toLowerCase();
-    return compactName == _hdDirectoryName;
-  }
-
-  static List<String> launcherSearchRoots(String gameDirectory) {
+  /// For variant installations (`<root>/hd/Client/...`, `<root>/fhd/Client/...`,
+  /// etc.), the game client sits inside the variant subfolder while
+  /// `NTEGlobalLauncher.exe`, `NTEGlobal/`, and Steam/Epic store manifests
+  /// remain in `<root>`. For split installations, [officialLauncherPath]
+  /// contributes its own directory (and parent when inside `NTEGlobal`).
+  static List<String> launcherSearchRoots(
+    String gameDirectory, {
+    String? officialLauncherPath,
+  }) {
     final normalized = p.normalize(p.absolute(gameDirectory));
-    if (isHdClientDirectory(normalized)) {
-      final parent = p.dirname(normalized);
-      if (parent != normalized) {
-        return [normalized, parent];
+    final roots = <String>[normalized];
+    final seen = <String>{normalized.toLowerCase()};
+
+    void addRoot(String value) {
+      final norm = p.normalize(p.absolute(value));
+      if (seen.add(norm.toLowerCase())) {
+        roots.add(norm);
       }
     }
-    return [normalized];
+
+    final parent = p.dirname(normalized);
+    if (parent != normalized &&
+        (isClientVariantDirectory(normalized) ||
+            _parentHostsOfficialLauncherSync(normalized))) {
+      addRoot(parent);
+    }
+
+    final trimmedLauncher = officialLauncherPath?.trim();
+    if (trimmedLauncher != null && trimmedLauncher.isNotEmpty) {
+      final launcherNorm = p.normalize(p.absolute(trimmedLauncher));
+      final launcherDir = launcherNorm.toLowerCase().endsWith('.exe')
+          ? p.dirname(launcherNorm)
+          : launcherNorm;
+      addRoot(launcherDir);
+      if (_compactName(launcherDir) == 'nteglobal') {
+        final launcherParent = p.dirname(launcherDir);
+        if (launcherParent != launcherDir) {
+          addRoot(launcherParent);
+        }
+      }
+    }
+
+    return roots;
   }
 
-  static Future<String?> _readConfiguredClientCategory(String root) async {
-    for (final directory in _launcherDirectories) {
-      final configFile = File(
-        p.joinAll([
-          root,
-          if (directory.isNotEmpty) directory,
-          'UserData',
-          'Config',
-          'Config.ini',
-        ]),
-      );
-      if (!await configFile.exists()) {
-        continue;
+  static File _clientExecutableFile(String root) =>
+      File(p.joinAll([root, ..._clientExecutableSegments]));
+
+  /// Walks up to 6 parent directories from [directory] looking for a valid
+  /// client root (`<ancestor>\Client\WindowsNoEditor\HT\Binaries\Win64\HTGame.exe`).
+  static Future<String?> _findAncestorClientRoot(String directory) async {
+    var current = p.normalize(p.absolute(directory));
+    for (var depth = 0; depth < 6; depth++) {
+      final parent = p.dirname(current);
+      if (parent == current) {
+        break;
       }
-      try {
-        final lines = await configFile.readAsLines();
-        var inMulClient = false;
-        for (final rawLine in lines) {
-          final line = rawLine.trim();
-          if (line.startsWith('[') && line.endsWith(']')) {
-            inMulClient =
-                line.substring(1, line.length - 1).trim().toLowerCase() ==
-                'mulclient';
-            continue;
-          }
-          if (!inMulClient) {
-            continue;
-          }
-          final separator = line.indexOf('=');
-          if (separator <= 0) {
-            continue;
-          }
-          final key = line.substring(0, separator).trim().toLowerCase();
-          if (key == 'category') {
-            return line.substring(separator + 1).trim().toLowerCase();
-          }
-        }
-      } on FileSystemException {
-        continue;
-      } on FormatException {
-        continue;
+      current = parent;
+      if (await _clientExecutableFile(current).exists()) {
+        return current;
       }
     }
     return null;
   }
 
-  Future<GameDirectoryResolution?> resolveGameDirectory(String path) async =>
-      (await inspectGameDirectory(path)).resolution;
+  /// Safely checks immediate child directories (depth 1, no blind recursion)
+  /// under [root] for any variant subfolder containing the real client
+  /// executable.
+  static Future<List<String>> _discoverImmediateVariantSubfolders(
+    String root,
+  ) async {
+    final directory = Directory(root);
+    if (!await directory.exists()) {
+      return const [];
+    }
+    final found = <String>[];
+    try {
+      await for (final entity in directory.list(followLinks: false)) {
+        if (entity is! Directory) continue;
+        final compact = _compactName(entity.path);
+        if (compact.isEmpty || _ignoredVariantSubfolders.contains(compact)) {
+          continue;
+        }
+        if (await _clientExecutableFile(entity.path).exists()) {
+          found.add(p.normalize(p.absolute(entity.path)));
+        }
+      }
+    } on FileSystemException {
+      return const [];
+    }
+    found.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return found;
+  }
+
+  Future<GameDirectoryResolution?> resolveGameDirectory(
+    String path, {
+    String? preferredLauncherExecutable,
+  }) async => (await inspectGameDirectory(
+    path,
+    preferredLauncherExecutable: preferredLauncherExecutable,
+  )).resolution;
 
   Future<GameDirectoryValidationResult> inspectGameDirectory(
-    String path,
-  ) async {
+    String path, {
+    String? preferredLauncherExecutable,
+  }) async {
     final selected = path.trim();
     if (selected.isEmpty) {
       return const GameDirectoryValidationResult.rejected(
@@ -150,7 +264,12 @@ class InstallationService {
       );
     }
 
-    final selectedDirectory = p.normalize(p.absolute(selected));
+    var selectedDirectory = p.normalize(p.absolute(selected));
+    final selectedAsFile = File(selectedDirectory);
+    if (await selectedAsFile.exists()) {
+      selectedDirectory = p.dirname(selectedDirectory);
+    }
+
     if (!await Directory(selectedDirectory).exists()) {
       return GameDirectoryValidationResult.rejected(
         GameDirectoryRejection(
@@ -163,87 +282,203 @@ class InstallationService {
       );
     }
 
-    final compactName = p
-        .basename(selectedDirectory)
-        .replaceAll(RegExp(r'[\s_-]+'), '')
-        .toLowerCase();
-
+    final compactName = _compactName(selectedDirectory);
     final candidates = <String>[];
-    if (compactName == _hdDirectoryName) {
-      candidates.add(selectedDirectory);
+    final seenCandidates = <String>{};
+
+    void addCandidate(String value) {
+      final normalized = p.normalize(p.absolute(value));
+      if (seenCandidates.add(normalized.toLowerCase())) {
+        candidates.add(normalized);
+      }
+    }
+
+    // 1. If the user selected a subfolder inside the client tree (e.g. Client,
+    // WindowsNoEditor, HT, Binaries, Win64, or a file inside it), climb up to
+    // the valid client root automatically.
+    final ancestorClientRoot = await _findAncestorClientRoot(selectedDirectory);
+    if (ancestorClientRoot != null) {
+      addCandidate(ancestorClientRoot);
+    }
+
+    // 2. If the user directly selected a known variant folder (hd/fhd), check
+    // it first; otherwise inspect the selected folder (and parent when
+    // NTEGlobal was chosen), respecting Config.ini Category/gameList/paths and
+    // immediate variant subfolders.
+    if (isClientVariantDirectory(selectedDirectory)) {
+      addCandidate(selectedDirectory);
     } else {
       final roots = <String>[selectedDirectory];
       if (compactName == 'nteglobal') {
-        roots.add(p.dirname(selectedDirectory));
+        final parent = p.dirname(selectedDirectory);
+        if (parent != selectedDirectory) {
+          roots.add(parent);
+        }
       }
+
       for (final root in roots.toSet()) {
-        final category = await _readConfiguredClientCategory(root);
-        final hdCandidate = p.join(root, _hdDirectoryName);
-        if (category == _hdDirectoryName) {
-          candidates.add(hdCandidate);
-          candidates.add(root);
+        final config =
+            await GameDirectoryDiscoveryService.readOfficialLauncherConfig(
+              root,
+            );
+        final category = config.category;
+        final variantOrder = <String>[
+          if (category != null &&
+              category.isNotEmpty &&
+              !_ignoredVariantSubfolders.contains(category))
+            category,
+          ...config.gameListVariants,
+          ..._knownVariantDirectoryNames,
+        ];
+
+        if (category != null && category.isNotEmpty) {
+          addCandidate(p.join(root, category));
+          addCandidate(root);
         } else {
-          candidates.add(root);
-          candidates.add(hdCandidate);
+          addCandidate(root);
+        }
+
+        for (final variant in variantOrder) {
+          addCandidate(p.join(root, variant));
+        }
+
+        // Also check any explicit absolute directory configured in Config.ini.
+        for (final configuredPath in config.configuredPaths) {
+          addCandidate(configuredPath);
+          if (category != null && category.isNotEmpty) {
+            addCandidate(p.join(configuredPath, category));
+          }
+          for (final variant in _knownVariantDirectoryNames) {
+            addCandidate(p.join(configuredPath, variant));
+          }
+        }
+
+        // Safe 1-level scan for any other client variant subfolder under root.
+        for (final discoveredVariant
+            in await _discoverImmediateVariantSubfolders(root)) {
+          addCandidate(discoveredVariant);
         }
       }
     }
 
+    // Validate preferredLauncherExecutable if provided (for split installs).
+    File? validatedPreferredLauncher;
+    final trimmedPreferred = preferredLauncherExecutable?.trim();
+    if (trimmedPreferred != null && trimmedPreferred.isNotEmpty) {
+      final preferredFile = File(p.normalize(p.absolute(trimmedPreferred)));
+      if (await preferredFile.exists()) {
+        validatedPreferredLauncher = preferredFile;
+      }
+    }
+
     final inspected = <GameDirectoryCandidateDiagnostic>[];
-    for (final candidate in candidates.toSet()) {
-      final clientExecutable = File(
-        p.joinAll([candidate, ..._clientExecutableSegments]),
-      );
+    GameDirectoryCandidateDiagnostic? firstClientOnlyCandidate;
+
+    for (final candidate in candidates) {
+      final clientExecutable = _clientExecutableFile(candidate);
       final clientExists = await clientExecutable.exists();
-      final launcher = await findGameLauncher(candidate);
-      final launcherExists = launcher != null;
-      inspected.add(
-        GameDirectoryCandidateDiagnostic(
-          directory: candidate,
-          clientExecutablePath: clientExecutable.path,
-          clientExists: clientExists,
-          launcherExecutablePath: launcher?.path,
-          launcherExists: launcherExists,
-        ),
+      final localLauncher = await findGameLauncher(candidate);
+      final launcherExists = localLauncher != null;
+      final diagnostic = GameDirectoryCandidateDiagnostic(
+        directory: candidate,
+        clientExecutablePath: clientExecutable.path,
+        clientExists: clientExists,
+        launcherExecutablePath: localLauncher?.path,
+        launcherExists: launcherExists,
       );
+      inspected.add(diagnostic);
+
       if (clientExists && launcherExists) {
         return GameDirectoryValidationResult.valid(
           GameDirectoryResolution(
             gameDirectory: candidate,
-            launcherExecutable: launcher.path,
+            launcherExecutable: localLauncher.path,
             selectedDirectory: selectedDirectory,
+            isSplitInstallation: false,
           ),
         );
+      }
+
+      if (clientExists && firstClientOnlyCandidate == null) {
+        firstClientOnlyCandidate = diagnostic;
+      }
+    }
+
+    // Split installation support: the real game client exists even though
+    // NTEGlobalLauncher.exe is not in the same directory tree. Accept it and
+    // link to the preferred/external official launcher when available.
+    if (firstClientOnlyCandidate != null) {
+      final splitLauncher =
+          validatedPreferredLauncher ??
+          await findGameLauncher(selectedDirectory);
+      return GameDirectoryValidationResult.valid(
+        GameDirectoryResolution(
+          gameDirectory: firstClientOnlyCandidate.directory,
+          launcherExecutable: splitLauncher?.path,
+          selectedDirectory: selectedDirectory,
+          isSplitInstallation: true,
+        ),
+      );
+    }
+
+    // Inspect whether a root HTGame.exe (e.g. the ~35.7 MB launcher component)
+    // is present in the rejected directory or its NTEGlobal child.
+    File? rootHtGameExe;
+    for (final candidateFile in [
+      File(p.join(selectedDirectory, 'HTGame.exe')),
+      File(p.join(selectedDirectory, 'NTEGlobal', 'HTGame.exe')),
+      File(p.join(selectedDirectory, 'NTE Global', 'HTGame.exe')),
+    ]) {
+      if (await candidateFile.exists()) {
+        rootHtGameExe = candidateFile;
+        break;
+      }
+    }
+    int? rootHtGameExeSizeBytes;
+    if (rootHtGameExe != null) {
+      try {
+        rootHtGameExeSizeBytes = await rootHtGameExe.length();
+      } on FileSystemException {
+        rootHtGameExeSizeBytes = null;
       }
     }
 
     final anyLauncherFound = inspected.any((item) => item.launcherExists);
-    final anyClientFound = inspected.any((item) => item.clientExists);
+    final isOfficialLauncherDir =
+        compactName == 'nteglobal' || anyLauncherFound || rootHtGameExe != null;
+
     final GameDirectoryRejectionCode code;
     final List<String> missingMarkers;
     final String userMessage;
-    if (anyLauncherFound && !anyClientFound) {
+    if (isOfficialLauncherDir) {
       code = GameDirectoryRejectionCode.missingClient;
       missingMarkers = const ['HTGame.exe'];
-      userMessage =
-          'Não foi possível localizar uma instalação completa do NTE: faltou o '
-          'executável do jogo (Client\\WindowsNoEditor\\HT\\Binaries\\'
-          'Win64\\HTGame.exe). Selecione a pasta onde o cliente completo do '
-          'NTE está instalado.';
-    } else if (anyClientFound && !anyLauncherFound) {
-      code = GameDirectoryRejectionCode.missingLauncher;
-      missingMarkers = const [gameExecutable];
-      userMessage =
-          'Não foi possível localizar uma instalação completa do NTE: faltou o '
-          'launcher oficial do jogo (NTEGlobalLauncher.exe). Selecione a pasta '
-          'principal do NTE ou a subpasta hd dentro dela.';
+      if (rootHtGameExe != null) {
+        final sizeMb = rootHtGameExeSizeBytes == null
+            ? ''
+            : ' (${(rootHtGameExeSizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB)';
+        userMessage =
+            'Esta é a pasta do launcher oficial do NTE, não a pasta do cliente '
+            'do jogo. O arquivo HTGame.exe encontrado na raiz$sizeMb faz parte '
+            'do launcher oficial; o cliente completo fica em '
+            'Client\\WindowsNoEditor\\HT\\Binaries\\Win64\\HTGame.exe. '
+            'Use "Buscar automaticamente" ou selecione a pasta onde o jogo '
+            'foi baixado (ex.: hd, fhd ou outro disco).';
+      } else {
+        userMessage =
+            'Esta é a pasta do launcher oficial do NTE, mas o cliente completo '
+            'do jogo (Client\\WindowsNoEditor\\HT\\Binaries\\Win64\\HTGame.exe) '
+            'não foi encontrado aqui. Use "Buscar automaticamente" ou selecione '
+            'a pasta onde o jogo foi baixado (ex.: hd, fhd ou outro disco).';
+      }
     } else {
       code = GameDirectoryRejectionCode.missingBoth;
       missingMarkers = const ['HTGame.exe', gameExecutable];
       userMessage =
-          'Não foi possível localizar uma instalação completa do NTE: não '
-          'foram encontrados HTGame.exe nem NTEGlobalLauncher.exe nessa pasta. '
-          'Selecione a pasta principal do NTE ou a subpasta NTEGlobal.';
+          'Não foi possível localizar uma instalação completa do NTE nessa pasta '
+          '(Client\\WindowsNoEditor\\HT\\Binaries\\Win64\\HTGame.exe). '
+          'Use "Buscar automaticamente" ou selecione a pasta onde o jogo '
+          'está instalado.';
     }
 
     return GameDirectoryValidationResult.rejected(
@@ -253,12 +488,44 @@ class InstallationService {
         missingMarkers: missingMarkers,
         candidates: List.unmodifiable(inspected),
         userMessage: userMessage,
+        rootHtGameExePresent: rootHtGameExe != null,
+        rootHtGameExeSizeBytes: rootHtGameExeSizeBytes,
+        isOfficialLauncherDirectory: isOfficialLauncherDir,
       ),
     );
   }
 
-  static Future<File?> findGameLauncher(String gameDirectory) async {
-    for (final root in launcherSearchRoots(gameDirectory)) {
+  static Future<File?> findGameLauncher(
+    String gameDirectory, {
+    String? officialLauncherPath,
+  }) async {
+    final trimmedOfficial = officialLauncherPath?.trim();
+    if (trimmedOfficial != null &&
+        trimmedOfficial.isNotEmpty &&
+        trimmedOfficial.toLowerCase().endsWith('.exe')) {
+      final explicitFile = File(p.normalize(p.absolute(trimmedOfficial)));
+      if (await explicitFile.exists()) {
+        return explicitFile;
+      }
+    }
+
+    final searchRoots = <String>[
+      ...launcherSearchRoots(
+        gameDirectory,
+        officialLauncherPath: officialLauncherPath,
+      ),
+    ];
+    // Also check parent directory for dynamic variant subfolders (e.g. uhd/)
+    // only when gameDirectory actually contains the real game client.
+    final normalized = p.normalize(p.absolute(gameDirectory));
+    final parent = p.dirname(normalized);
+    if (parent != normalized &&
+        !searchRoots.any((r) => r.toLowerCase() == parent.toLowerCase()) &&
+        await _clientExecutableFile(normalized).exists()) {
+      searchRoots.add(parent);
+    }
+
+    for (final root in searchRoots) {
       for (final directory in _launcherDirectories) {
         for (final executable in const [
           gameExecutable,
@@ -1202,11 +1469,13 @@ class GameDirectoryResolution {
     required this.gameDirectory,
     required this.launcherExecutable,
     required this.selectedDirectory,
+    this.isSplitInstallation = false,
   });
 
   final String gameDirectory;
-  final String launcherExecutable;
+  final String? launcherExecutable;
   final String selectedDirectory;
+  final bool isSplitInstallation;
 
   bool get wasAdjusted => !p.equals(gameDirectory, selectedDirectory);
 }
@@ -1254,6 +1523,9 @@ class GameDirectoryRejection {
     required this.missingMarkers,
     required this.candidates,
     required this.userMessage,
+    this.rootHtGameExePresent = false,
+    this.rootHtGameExeSizeBytes,
+    this.isOfficialLauncherDirectory = false,
   });
 
   final String selectedDirectory;
@@ -1261,12 +1533,18 @@ class GameDirectoryRejection {
   final List<String> missingMarkers;
   final List<GameDirectoryCandidateDiagnostic> candidates;
   final String userMessage;
+  final bool rootHtGameExePresent;
+  final int? rootHtGameExeSizeBytes;
+  final bool isOfficialLauncherDirectory;
 
   Map<String, Object?> toDiagnosticJson() => {
     'selectedDirectory': selectedDirectory,
     'code': code.code,
     'missingMarkers': missingMarkers,
     'userMessage': userMessage,
+    'rootHtGameExePresent': rootHtGameExePresent,
+    'rootHtGameExeSizeBytes': rootHtGameExeSizeBytes,
+    'isOfficialLauncherDirectory': isOfficialLauncherDirectory,
     'candidates': [
       for (final candidate in candidates) candidate.toDiagnosticJson(),
     ],

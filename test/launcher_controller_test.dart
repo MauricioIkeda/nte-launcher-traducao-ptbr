@@ -681,6 +681,7 @@ class _FakeSettings implements LauncherSettings {
   _FakeSettings(this.gameDirectory);
 
   String? gameDirectory;
+  String? officialLauncherExecutable;
   String? installedVersion;
   bool officialLaunchAutomation = false;
 
@@ -688,6 +689,15 @@ class _FakeSettings implements LauncherSettings {
   Future<String?> getGameDirectory() async => gameDirectory;
   @override
   Future<void> setGameDirectory(String value) async => gameDirectory = value;
+  @override
+  Future<String?> getOfficialLauncherExecutable() async =>
+      officialLauncherExecutable;
+  @override
+  Future<void> setOfficialLauncherExecutable(String value) async =>
+      officialLauncherExecutable = value;
+  @override
+  Future<void> clearOfficialLauncherExecutable() async =>
+      officialLauncherExecutable = null;
   @override
   Future<String?> getInstalledVersion() async => installedVersion;
   @override
@@ -782,12 +792,14 @@ class _FakeGamePlatformService extends GamePlatformService {
   int launchCount = 0;
   bool? automateOfficialPlay;
   @override
-  Future<GamePlatformInfo> detect(String gameDirectory) async =>
-      GamePlatformInfo(
-        platform: GamePlatform.official,
-        label: 'LAUNCHER OFICIAL',
-        launchTarget: p.join(gameDirectory, 'NTEGlobalLauncher.exe'),
-      );
+  Future<GamePlatformInfo> detect(
+    String gameDirectory, {
+    String? officialLauncherExecutable,
+  }) async => GamePlatformInfo(
+    platform: GamePlatform.official,
+    label: 'LAUNCHER OFICIAL',
+    launchTarget: p.join(gameDirectory, 'NTEGlobalLauncher.exe'),
+  );
   @override
   Future<void> launch(
     GamePlatformInfo info,

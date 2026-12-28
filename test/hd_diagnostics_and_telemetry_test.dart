@@ -387,21 +387,24 @@ void main() {
       },
     );
 
-    test('reports missingLauncher when only HTGame.exe is present', () async {
-      final dir = await _createClientExecutable(
-        Directory(p.join(sandbox.path, 'ClientOnly')),
-      );
+    test(
+      'accepts split client-only installation when only HTGame.exe is present',
+      () async {
+        final dir = await _createClientExecutable(
+          Directory(p.join(sandbox.path, 'ClientOnly')),
+        );
 
-      final result = await installer.inspectGameDirectory(dir.path);
+        final result = await installer.inspectGameDirectory(dir.path);
 
-      expect(result.isValid, isFalse);
-      expect(
-        result.rejection!.code,
-        GameDirectoryRejectionCode.missingLauncher,
-      );
-      expect(result.rejection!.missingMarkers, ['NTEGlobalLauncher.exe']);
-      expect(result.rejection!.userMessage, contains('NTEGlobalLauncher.exe'));
-    });
+        expect(result.isValid, isTrue);
+        expect(
+          result.resolution!.gameDirectory,
+          p.normalize(p.absolute(dir.path)),
+        );
+        expect(result.resolution!.isSplitInstallation, isTrue);
+        expect(result.resolution!.launcherExecutable, isNull);
+      },
+    );
 
     test('reports missingBoth when neither marker is present', () async {
       final dir = Directory(p.join(sandbox.path, 'EmptyFolder'));

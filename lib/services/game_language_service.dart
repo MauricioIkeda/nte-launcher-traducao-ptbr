@@ -922,8 +922,34 @@ class GameLanguageService {
       }
       return null;
     }
+    final fhdDirectory = Directory(p.join(base, 'Saved_GlobalFhd'));
+    if (InstallationService.isFhdClientDirectory(game)) {
+      if (await fhdDirectory.exists()) {
+        return p.normalize(p.absolute(fhdDirectory.path));
+      }
+      final globalForFhd = Directory(p.join(base, 'Saved_Global'));
+      if (await globalForFhd.exists()) {
+        return p.normalize(p.absolute(globalForFhd.path));
+      }
+      return null;
+    }
+    final uhdDirectory = Directory(p.join(base, 'Saved_GlobalUhd'));
+    if (InstallationService.isUhdClientDirectory(game)) {
+      if (await uhdDirectory.exists()) {
+        return p.normalize(p.absolute(uhdDirectory.path));
+      }
+      final globalForUhd = Directory(p.join(base, 'Saved_Global'));
+      if (await globalForUhd.exists()) {
+        return p.normalize(p.absolute(globalForUhd.path));
+      }
+      return null;
+    }
     final globalDirectory = Directory(p.join(base, 'Saved_Global'));
-    if (await hdDirectory.exists() && await globalDirectory.exists()) {
+    final anyVariantExists =
+        await hdDirectory.exists() ||
+        await fhdDirectory.exists() ||
+        await uhdDirectory.exists();
+    if (anyVariantExists && await globalDirectory.exists()) {
       final epicExists = await Directory(
         p.join(base, 'Saved_GlobalEpic'),
       ).exists();
@@ -1009,6 +1035,8 @@ class GameLanguageService {
     return const {
       'saved_global',
       'saved_globalhd',
+      'saved_globalfhd',
+      'saved_globaluhd',
       'saved_globalepic',
       'saved_globalsteam',
       'saved',
@@ -1024,6 +1052,8 @@ class GameLanguageService {
     final roots = [
       p.join(base, 'Saved_Global', 'Config', 'Windows'),
       p.join(base, 'Saved_GlobalHd', 'Config', 'Windows'),
+      p.join(base, 'Saved_GlobalFhd', 'Config', 'Windows'),
+      p.join(base, 'Saved_GlobalUhd', 'Config', 'Windows'),
       p.join(base, 'Saved_GlobalEpic', 'Config', 'Windows'),
       p.join(base, 'Saved_GlobalSteam', 'Config', 'Windows'),
       p.join(base, 'Saved', 'Config', 'Windows'),
@@ -1046,6 +1076,10 @@ class GameLanguageService {
       p.join(local, 'HT', 'Saved_Global', 'Config', 'Windows'),
       p.join(local, 'HT', 'Saved_GlobalHd', 'Config', 'Windows'),
       p.join(local, 'HT', 'Saved_GlobalHd', 'Config', 'WindowsClient'),
+      p.join(local, 'HT', 'Saved_GlobalFhd', 'Config', 'Windows'),
+      p.join(local, 'HT', 'Saved_GlobalFhd', 'Config', 'WindowsClient'),
+      p.join(local, 'HT', 'Saved_GlobalUhd', 'Config', 'Windows'),
+      p.join(local, 'HT', 'Saved_GlobalUhd', 'Config', 'WindowsClient'),
       p.join(local, 'HT', 'Saved_GlobalEpic', 'Config', 'Windows'),
       p.join(local, 'HT', 'Saved_GlobalSteam', 'Config', 'Windows'),
       p.join(local, 'HT', 'Saved', 'Config', 'Windows'),

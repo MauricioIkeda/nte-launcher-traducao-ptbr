@@ -14,6 +14,7 @@ import 'services/app_update_service.dart';
 import 'services/download_service.dart';
 import 'services/diagnostic_service.dart';
 import 'services/elevation_service.dart';
+import 'services/game_directory_discovery_service.dart';
 import 'services/game_platform_service.dart';
 import 'services/installation_service.dart';
 import 'services/legacy_migration_service.dart';
@@ -52,13 +53,16 @@ class LauncherController extends ChangeNotifier {
     required this.migration,
     PreInstallationService? preInstallation,
     DiagnosticService? diagnostics,
+    GameDirectoryDiscoveryService? directoryDiscovery,
     this.autoInstall = false,
   }) : preInstallation =
            preInstallation ??
            PreInstallationService(installer: installer, elevation: elevation),
        diagnostics =
            diagnostics ??
-           DiagnosticService(paths: paths, log: log, installer: installer);
+           DiagnosticService(paths: paths, log: log, installer: installer),
+       directoryDiscovery =
+           directoryDiscovery ?? GameDirectoryDiscoveryService();
 
   final AppPaths paths;
   final LauncherLog log;
@@ -73,11 +77,13 @@ class LauncherController extends ChangeNotifier {
   final LegacyMigrationService migration;
   final PreInstallationService preInstallation;
   final DiagnosticService diagnostics;
+  final GameDirectoryDiscoveryService directoryDiscovery;
   final bool autoInstall;
 
   LauncherStatus status = LauncherStatus.starting;
   LoadedTranslationManifest? loadedManifest;
   String? gameDirectory;
+  String? officialLauncherExecutable;
   GamePlatformInfo? gamePlatform;
   String? persistedInstalledVersion;
   TranslationVerificationResult verification =
@@ -97,6 +103,7 @@ class LauncherController extends ChangeNotifier {
   final List<Map<String, Object?>> _recentDirectorySelectionRejections =
       <Map<String, Object?>>[];
   bool validatingGameDirectory = false;
+  bool searchingGameDirectory = false;
   PreInstallationReport? preInstallationReport;
   String currentFile = '';
   int receivedBytes = 0;
@@ -123,8 +130,12 @@ class LauncherController extends ChangeNotifier {
     return totalBytes <= 0 ? 0 : (receivedBytes / totalBytes).clamp(0, 1);
   }
 
+  bool get _canRunSystemDiscovery =>
+      !paths.testing || directoryDiscovery.hasCustomProviders;
+
   bool get isBusy =>
       validatingGameDirectory ||
+      searchingGameDirectory ||
       updatingLauncher ||
       status == LauncherStatus.starting ||
       status == LauncherStatus.loadingManifest ||
@@ -138,6 +149,7 @@ class LauncherController extends ChangeNotifier {
   bool get canChangeGameDirectory =>
       !mandatoryLauncherUpdatePending &&
       !validatingGameDirectory &&
+      !searchingGameDirectory &&
       !updatingLauncher &&
       status != LauncherStatus.starting &&
       status != LauncherStatus.loadingManifest &&
@@ -211,23 +223,43 @@ class LauncherController extends ChangeNotifier {
         'launcher_initialize_stage',
         details: {'stage': 'game_directory_resolution'},
       );
-      final savedResolution = savedGameDirectory == null
+      final savedOfficialLauncher = await settings
+          .getOfficialLauncherExecutable();
+      GameDirectoryResolution? resolvedInitial = savedGameDirectory == null
           ? null
-          : await installer.resolveGameDirectory(savedGameDirectory);
-      if (savedResolution != null) {
-        gameDirectory = savedResolution.gameDirectory;
-        if (savedResolution.wasAdjusted) {
+          : await installer.resolveGameDirectory(
+              savedGameDirectory,
+              preferredLauncherExecutable: savedOfficialLauncher,
+            );
+      if (resolvedInitial == null) {
+        const defaultPath = r'C:\Program Files\Neverness To Everness';
+        resolvedInitial = await installer.resolveGameDirectory(
+          defaultPath,
+          preferredLauncherExecutable: savedOfficialLauncher,
+        );
+      }
+      if (resolvedInitial == null && _canRunSystemDiscovery) {
+        final discovered = await directoryDiscovery.discover(
+          installer: installer,
+          includeMultiDriveScan: true,
+        );
+        resolvedInitial = discovered.resolution;
+      }
+      if (resolvedInitial != null) {
+        gameDirectory = resolvedInitial.gameDirectory;
+        await _persistOfficialLauncherForResolution(resolvedInitial);
+        if (savedGameDirectory != null && resolvedInitial.wasAdjusted) {
           await settings.setGameDirectory(gameDirectory!);
           await log.info(
             'Pasta do jogo normalizada de $savedGameDirectory para '
             '$gameDirectory.',
           );
+        } else if (savedGameDirectory == null) {
+          await settings.setGameDirectory(gameDirectory!);
         }
       } else {
-        const defaultPath = r'C:\Program Files\Neverness To Everness';
-        gameDirectory = (await installer.resolveGameDirectory(
-          defaultPath,
-        ))?.gameDirectory;
+        gameDirectory = null;
+        officialLauncherExecutable = savedOfficialLauncher;
       }
       if (!_isCurrent(operation)) {
         return;
@@ -372,7 +404,31 @@ class LauncherController extends ChangeNotifier {
 
     GameDirectoryValidationResult inspection;
     try {
-      inspection = await installer.inspectGameDirectory(candidate);
+      inspection = await installer.inspectGameDirectory(
+        candidate,
+        preferredLauncherExecutable: officialLauncherExecutable,
+      );
+      if (inspection.resolution == null &&
+          (inspection.rejection?.isOfficialLauncherDirectory ?? false) &&
+          _canRunSystemDiscovery) {
+        final discovered = await directoryDiscovery.discover(
+          installer: installer,
+          seedOfficialLauncherDirectory: candidate,
+          includeMultiDriveScan: false,
+        );
+        if (discovered.resolution != null) {
+          inspection = GameDirectoryValidationResult.valid(
+            GameDirectoryResolution(
+              gameDirectory: discovered.resolution!.gameDirectory,
+              launcherExecutable:
+                  discovered.resolution!.launcherExecutable ??
+                  discovered.discoveredOfficialLauncher,
+              selectedDirectory: candidate,
+              isSplitInstallation: discovered.resolution!.isSplitInstallation,
+            ),
+          );
+        }
+      }
     } catch (error, stackTrace) {
       if (_isCurrent(operation)) {
         validatingGameDirectory = false;
@@ -417,6 +473,13 @@ class LauncherController extends ChangeNotifier {
           if (rejection != null) 'code': rejection.code.code,
           if (rejection != null) 'missingMarkers': rejection.missingMarkers,
           if (rejection != null)
+            'rootHtGameExePresent': rejection.rootHtGameExePresent,
+          if (rejection != null)
+            'rootHtGameExeSizeBytes': rejection.rootHtGameExeSizeBytes,
+          if (rejection != null)
+            'isOfficialLauncherDirectory':
+                rejection.isOfficialLauncherDirectory,
+          if (rejection != null)
             'candidates': [
               for (final item in rejection.candidates) item.toDiagnosticJson(),
             ],
@@ -439,6 +502,7 @@ class LauncherController extends ChangeNotifier {
     _notify();
 
     await settings.setGameDirectory(gameDirectory!);
+    await _persistOfficialLauncherForResolution(resolution);
     if (resolution.wasAdjusted) {
       await log.info(
         'Pasta selecionada $candidate normalizada para $gameDirectory.',
@@ -456,11 +520,121 @@ class LauncherController extends ChangeNotifier {
           'selected': candidate,
           'normalized': gameDirectory,
           'wasAdjusted': resolution.wasAdjusted,
+          'isSplitInstallation': resolution.isSplitInstallation,
+          'officialLauncherExecutable': officialLauncherExecutable,
           'platform': gamePlatform?.toDiagnosticJson(),
         },
       );
       _notify();
     }
+  }
+
+  Future<void> _persistOfficialLauncherForResolution(
+    GameDirectoryResolution resolution,
+  ) async {
+    if (resolution.isSplitInstallation) {
+      final launcher = resolution.launcherExecutable;
+      if (launcher != null && launcher.trim().isNotEmpty) {
+        officialLauncherExecutable = launcher;
+        await settings.setOfficialLauncherExecutable(launcher);
+      } else {
+        officialLauncherExecutable = null;
+        await settings.clearOfficialLauncherExecutable();
+      }
+    } else {
+      officialLauncherExecutable = null;
+      await settings.clearOfficialLauncherExecutable();
+    }
+  }
+
+  Future<bool> autoDetectGameDirectory() async {
+    if (!canChangeGameDirectory) {
+      return false;
+    }
+
+    final operation = ++_operationGeneration;
+    searchingGameDirectory = true;
+    gameDirectorySelectionError = null;
+    gameDirectorySelectionRejection = null;
+    _notify();
+
+    await diagnostics.record(
+      'game_directory_autodetect_started',
+      details: {'seed': rejectedGameDirectory},
+    );
+
+    GameDirectoryDiscoveryResult discovered;
+    try {
+      discovered = await directoryDiscovery.discover(
+        installer: installer,
+        seedOfficialLauncherDirectory: rejectedGameDirectory,
+        includeMultiDriveScan: true,
+      );
+    } catch (error, stackTrace) {
+      if (_isCurrent(operation)) {
+        searchingGameDirectory = false;
+        gameDirectorySelectionError =
+            'Não foi possível concluir a busca automática nos discos.';
+        await log.error(
+          'Falha na busca automática da instalação do NTE: $error\n$stackTrace',
+        );
+        _notify();
+      }
+      return false;
+    }
+
+    if (!_isCurrent(operation)) {
+      return false;
+    }
+
+    final resolution = discovered.resolution;
+    if (resolution == null) {
+      searchingGameDirectory = false;
+      gameDirectorySelectionError =
+          'A busca automática não encontrou uma instalação do NTE no '
+          'Registro, Steam, Epic ou pastas comuns dos discos. Use '
+          '"Escolher outra pasta" e selecione a pasta que contém Client.';
+      await diagnostics.record(
+        'game_directory_autodetect_not_found',
+        details: discovered.toDiagnosticJson(),
+      );
+      _notify();
+      return false;
+    }
+
+    searchingGameDirectory = false;
+    rejectedGameDirectory = null;
+    gameDirectorySelectionError = null;
+    gameDirectorySelectionRejection = null;
+    verification = const TranslationVerificationResult.checking();
+    preInstallationReport = null;
+    gamePlatform = null;
+    errorMessage = null;
+    status = LauncherStatus.verifying;
+    gameDirectory = resolution.gameDirectory;
+    _notify();
+
+    await settings.setGameDirectory(gameDirectory!);
+    await _persistOfficialLauncherForResolution(resolution);
+    await log.info(
+      'Instalação do NTE localizada automaticamente em $gameDirectory.',
+    );
+    await _detectGamePlatform(operation);
+    if (loadedManifest != null && _isCurrent(operation)) {
+      await _verifyCurrent(operation);
+    }
+    if (_isCurrent(operation)) {
+      status = LauncherStatus.ready;
+      await diagnostics.record(
+        'game_directory_autodetect_completed',
+        details: {
+          ...discovered.toDiagnosticJson(),
+          'platform': gamePlatform?.toDiagnosticJson(),
+        },
+      );
+      _notify();
+    }
+    return true;
   }
 
   Future<void> verifyAgain() async {
@@ -915,7 +1089,10 @@ class LauncherController extends ChangeNotifier {
       gamePlatform = null;
       return;
     }
-    final detected = await gamePlatforms.detect(directory);
+    final detected = await gamePlatforms.detect(
+      directory,
+      officialLauncherExecutable: officialLauncherExecutable,
+    );
     if (_isCurrent(operation) && gameDirectory == directory) {
       gamePlatform = detected;
       await log.info('Plataforma detectada: ${detected.label}.');
@@ -934,6 +1111,7 @@ class LauncherController extends ChangeNotifier {
         'launcherVersion': appVersion,
         'status': status.name,
         'gameDirectory': gameDirectory,
+        'officialLauncherExecutable': officialLauncherExecutable,
         'platform': gamePlatform?.toDiagnosticJson(),
         'manifestSource': manifestSource?.name,
         'availableTranslationVersion': manifest?.translationVersion,
@@ -994,6 +1172,7 @@ class LauncherController extends ChangeNotifier {
       gameDirectory: gameDirectory,
       gamePlatform: gamePlatform,
       manifest: manifest,
+      officialLauncherExecutable: officialLauncherExecutable,
     );
     if (reveal && Platform.isWindows) {
       await Process.start('explorer.exe', ['/select,', file.path]);

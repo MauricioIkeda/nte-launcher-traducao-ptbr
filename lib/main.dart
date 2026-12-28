@@ -889,6 +889,7 @@ class _UpdatePanel extends StatelessWidget {
           const SizedBox(height: 14),
           _FolderField(controller: controller),
           if (controller.validatingGameDirectory ||
+              controller.searchingGameDirectory ||
               controller.gameDirectorySelectionError != null) ...[
             const SizedBox(height: 10),
             _GameDirectorySelectionNotice(controller: controller),
@@ -1564,7 +1565,45 @@ class _FolderField extends StatelessWidget {
                 const SizedBox(width: 8),
                 _PlatformTag(info: controller.gamePlatform!),
               ],
-              const SizedBox(width: 7),
+              const SizedBox(width: 6),
+              Tooltip(
+                message: 'Buscar instalação do NTE automaticamente nos discos',
+                child: TextButton.icon(
+                  onPressed: controller.canChangeGameDirectory
+                      ? controller.autoDetectGameDirectory
+                      : null,
+                  icon: controller.searchingGameDirectory
+                      ? const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: _cyan,
+                          ),
+                        )
+                      : const Icon(Icons.search_rounded, size: 14),
+                  label: Text(
+                    controller.searchingGameDirectory
+                        ? 'BUSCANDO...'
+                        : 'BUSCAR',
+                    style: const TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: .6,
+                    ),
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: _cyan,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
               const Icon(Icons.chevron_right_rounded, color: _yellow, size: 19),
             ],
           ),
@@ -1582,18 +1621,30 @@ class _GameDirectorySelectionNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final validating = controller.validatingGameDirectory;
+    final searching = controller.searchingGameDirectory;
+    final busy = validating || searching;
     final candidate = controller.rejectedGameDirectory;
     final activeDirectory = controller.gameDirectory;
+    final rejection = controller.gameDirectorySelectionRejection;
+    final isOfficialLauncherRejection =
+        (rejection?.isOfficialLauncherDirectory ?? false) ||
+        (rejection?.rootHtGameExePresent ?? false);
 
-    final description = validating
+    final description = searching
+        ? 'Verificando Config.ini, Registro do Windows, Steam, Epic e pastas '
+              'comuns em todos os discos montados...'
+        : validating
         ? candidate == null || candidate.isEmpty
               ? 'Conferindo a pasta selecionada...'
               : 'Conferindo $candidate'
-        : activeDirectory == null
-        ? 'Escolha a pasta principal do NTE ou a subpasta NTEGlobal. '
-              'O launcher localizará automaticamente a raiz correta.'
-        : 'A localização ativa não foi alterada e continua sendo '
-              '$activeDirectory';
+        : activeDirectory != null
+        ? 'A localização ativa não foi alterada e continua sendo '
+              '$activeDirectory'
+        : isOfficialLauncherRejection
+        ? 'Clique em "Buscar automaticamente" para procurar o cliente real nos '
+              'discos, ou selecione a pasta que contém Client (ex.: hd ou fhd).'
+        : 'Clique em "Buscar automaticamente" ou selecione a pasta onde o '
+              'cliente completo do NTE está instalado.';
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
@@ -1607,7 +1658,7 @@ class _GameDirectorySelectionNotice extends StatelessWidget {
         children: [
           Padding(
             padding: const EdgeInsets.only(top: 1),
-            child: validating
+            child: busy
                 ? const SizedBox(
                     width: 17,
                     height: 17,
@@ -1628,7 +1679,11 @@ class _GameDirectorySelectionNotice extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  validating ? 'VALIDANDO PASTA' : 'PASTA NÃO RECONHECIDA',
+                  searching
+                      ? 'BUSCANDO INSTALAÇÃO NOS DISCOS'
+                      : validating
+                      ? 'VALIDANDO PASTA'
+                      : 'PASTA NÃO RECONHECIDA',
                   style: const TextStyle(
                     color: Color(0xFFFFE99A),
                     fontSize: 9,
@@ -1636,7 +1691,7 @@ class _GameDirectorySelectionNotice extends StatelessWidget {
                     letterSpacing: .8,
                   ),
                 ),
-                if (!validating &&
+                if (!busy &&
                     controller.gameDirectorySelectionError != null) ...[
                   const SizedBox(height: 3),
                   Text(
@@ -1648,7 +1703,7 @@ class _GameDirectorySelectionNotice extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (!validating &&
+                if (!busy &&
                     (controller
                             .gameDirectorySelectionRejection
                             ?.missingMarkers
@@ -1676,9 +1731,7 @@ class _GameDirectorySelectionNotice extends StatelessWidget {
                     height: 1.35,
                   ),
                 ),
-                if (!validating &&
-                    candidate != null &&
-                    candidate.isNotEmpty) ...[
+                if (!busy && candidate != null && candidate.isNotEmpty) ...[
                   const SizedBox(height: 3),
                   Text(
                     'Tentativa rejeitada: $candidate',
@@ -1693,25 +1746,60 @@ class _GameDirectorySelectionNotice extends StatelessWidget {
               ],
             ),
           ),
-          if (!validating) ...[
+          if (!busy) ...[
             const SizedBox(width: 8),
-            TextButton.icon(
-              onPressed: controller.canChangeGameDirectory
-                  ? controller.chooseGameDirectory
-                  : null,
-              icon: const Icon(Icons.folder_open_rounded, size: 15),
-              label: const Text(
-                'ESCOLHER OUTRA PASTA',
-                style: TextStyle(
-                  fontSize: 8,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: .6,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton.icon(
+                  onPressed: controller.canChangeGameDirectory
+                      ? controller.autoDetectGameDirectory
+                      : null,
+                  icon: const Icon(Icons.search_rounded, size: 15),
+                  label: const Text(
+                    'BUSCAR AUTOMATICAMENTE',
+                    style: TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: .6,
+                    ),
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: _cyan,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                 ),
-              ),
-              style: TextButton.styleFrom(
-                foregroundColor: _yellow,
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-              ),
+                const SizedBox(height: 2),
+                TextButton.icon(
+                  onPressed: controller.canChangeGameDirectory
+                      ? controller.chooseGameDirectory
+                      : null,
+                  icon: const Icon(Icons.folder_open_rounded, size: 15),
+                  label: const Text(
+                    'ESCOLHER OUTRA PASTA',
+                    style: TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: .6,
+                    ),
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: _yellow,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
             ),
           ],
         ],
